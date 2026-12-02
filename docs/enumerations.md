@@ -58,17 +58,17 @@ Fuel has no cargo/profile selector. Notebook `selected_source` must explicitly b
 
 `LoadingCategory`. Direction: internal and output.
 
-| Value | Meaning | Default loading-ratio anchor |
-| --- | --- | --- |
-| `light` | Empty or lightly loaded ship. | 0.0 |
-| `medium` | Half-loaded ship. | 0.5 |
-| `heavy` | Fully loaded ship. | 1.0 |
+| Value | Meaning | Loading position, M8 and larger | M1, M2 and M6 |
+| --- | --- | --- | --- |
+| `light` | Source column for light goods. | 0.40 | 0.45 |
+| `medium` | Source column for medium goods. | 0.65 | 0.75 |
+| `heavy` | Source column for heavy goods. | 0.80 | 0.90 |
 
-These are ship-loading states, not waterway or engine categories. They name the three observed columns `diesel_light_l_per_km`, `diesel_medium_l_per_km` and `diesel_heavy_l_per_km`.
+STREAM defines them as kinds of goods by weight. Each one belongs to a loading position: the share of its capacity the ship carries on a loaded trip. The positions differ per vessel class and are stored in every row of the fuel table. Those of the container classes are in [Reference values](reference-values-and-data.md#loading-positions). They name the three observed columns `diesel_light_l_per_km`, `diesel_medium_l_per_km` and `diesel_heavy_l_per_km`.
 
-The CSV runner never sets a category directly. It passes the continuous `loading_ratio` column, and the provider interpolates linearly between the two adjacent anchors. The Python API accepts either `loading_ratio` or `loading_category`, and exactly one of the two must be supplied.
+The CSV runner never sets a category directly. It passes the continuous `loading_ratio` column, and the provider interpolates linearly between the two adjacent loading positions of the fuel row. The Python API accepts either `loading_ratio` or `loading_category`, and exactly one of the two must be supplied.
 
-Anchors are configurable through `LoadingAnchors`, which requires `0 <= light < medium < heavy <= 1`. The default anchors are a documented assumption still awaiting confirmation against the source documentation.
+`LoadingAnchors` holds the three positions of one fuel row and requires `0 <= light < medium < heavy <= 1`. It has no default and is not a run option. A ratio below the light position reads the light figure, a ratio above the heavy position reads the heavy figure, and the result carries a note.
 
 Result columns `fuel_lower_loading_category` and `fuel_upper_loading_category` report the two categories used. Equal values mean no loading interpolation took place.
 
@@ -108,7 +108,7 @@ The numbering is a fallback order, not five steps executed in sequence. Exactly 
 | Input validation. | Step 2, bounded waterway interpolation. |
 | Vessel row lookup, which decides whether step 4 is even considered. | Step 3, nearest waterway boundary, `audited_proxy` only. |
 | Step 1, exact waterway match, once vessel rows are found. | Step 4, nearest vessel proxy, `audited_proxy` only, and only for a vessel that also has a `vessel_references.csv` row. |
-| Loading-anchor interpolation against whichever waterway row is selected. This is not policy-gated. | Step 5, an explicit `FallbackFuelConsumptionProvider` wrapper, triggered only when the primary raises `FuelCoverageError`. |
+| Interpolation between loading positions against whichever waterway row is selected. This is not policy-gated. | Step 5, an explicit `FallbackFuelConsumptionProvider` wrapper, triggered only when the primary raises `FuelCoverageError`. |
 
 Under `strict`, only steps 1 and 2 are ever reachable; anything that would need step 3 or 4 raises `FuelCoverageError` and stops the run immediately, because `run_cost_case.py` does not catch it. No output files are written for that run.
 
@@ -123,7 +123,7 @@ Under `strict`, only steps 1 and 2 are ever reachable; anything that would need 
 | Value | Meaning |
 | --- | --- |
 | `observed` | A source row was used directly, with no interpolation. |
-| `loading_interpolated` | One source row, interpolated between two loading anchors. |
+| `loading_interpolated` | One source row, interpolated between two loading positions. |
 | `waterway_interpolated` | Two source rows, interpolated between bounding CEMT classes. |
 | `waterway_proxy` | The nearest observed CEMT class was copied without extrapolation. |
 | `vessel_proxy` | A different vessel class supplied the rate. |
@@ -371,6 +371,7 @@ Options of the reference build:
 | Option | Values | Meaning |
 | --- | --- | --- |
 | `extract_parameter_tables(cost_set=...)` | an `Id` of BIVAS `travel_costs`, default `3` | The cost set. `3` is Kostenkengetallen 2021. `read_bivas_cost_sets` lists them. |
+| `prepare_notebook_fuel_observations(loading_positions=...)` | a table with one row per vessel class | The loading ratios the three figures belong to, and their source. Required. |
 | `prepare_notebook_fuel_observations(value_unit=...)` | `MJ_per_km`, `l_per_km` | Unit of the source values. Required. `MJ_per_km` is divided by `diesel_energy_mj_per_l`, default 36. |
 
 [Back to contents](#contents)

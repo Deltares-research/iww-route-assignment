@@ -15,6 +15,7 @@ from iww_route_assignment import (
     ArcTravelInput,
     CostRates,
     FuelConsumptionObservation,
+    LoadingAnchors,
     LoadingCategory,
     ScenarioCostParameters,
     TableFuelConsumptionProvider,
@@ -76,6 +77,10 @@ ARC = ArcTravelInput(
     relaxation_penalty_time_h=0.5,
 )
 
+# The loading positions of the M1 in STREAM: light, medium and heavy figures belong to a
+# ship that is 45 %, 75 % and 90 % full on a loaded trip.
+M1_POSITIONS = LoadingAnchors(light=0.45, medium=0.75, heavy=0.90)
+
 OBSERVATIONS = (
     FuelConsumptionObservation(
         source_row_id="verification:M1:I",
@@ -85,6 +90,8 @@ OBSERVATIONS = (
         diesel_medium_l_per_km=6.0,
         diesel_heavy_l_per_km=8.0,
         source_dataset="verification-case",
+        loading_anchors=M1_POSITIONS,
+        loading_source="verification-case",
     ),
     FuelConsumptionObservation(
         source_row_id="verification:M1:Va",
@@ -94,6 +101,8 @@ OBSERVATIONS = (
         diesel_medium_l_per_km=8.0,
         diesel_heavy_l_per_km=10.0,
         source_dataset="verification-case",
+        loading_anchors=M1_POSITIONS,
+        loading_source="verification-case",
     ),
     FuelConsumptionObservation(
         source_row_id="verification:M1:I:container",
@@ -103,6 +112,8 @@ OBSERVATIONS = (
         diesel_medium_l_per_km=7.0,
         diesel_heavy_l_per_km=9.0,
         source_dataset="verification-case",
+        loading_anchors=M1_POSITIONS,
+        loading_source="verification-case",
     ),
 )
 
@@ -166,11 +177,25 @@ def _trip_total_actual() -> dict[str, Any]:
 
 
 def _loading_interpolation_actual() -> dict[str, Any]:
-    fuel = PROVIDER.resolve("M1", "I", loading_ratio=0.25)
+    fuel = PROVIDER.resolve("M1", "I", loading_ratio=0.60)
     return {
         "fuel_rate_l_per_km": fuel.fuel_rate_l_per_km,
         "method": fuel.method.value,
         "confidence": fuel.confidence.value,
+    }
+
+
+def _loading_outside_positions_actual() -> dict[str, Any]:
+    empty = PROVIDER.resolve("M1", "I", loading_ratio=0.0)
+    part = PROVIDER.resolve("M1", "I", loading_ratio=0.30)
+    full = PROVIDER.resolve("M1", "I", loading_ratio=1.0)
+    return {
+        "empty_fuel_rate_l_per_km": empty.fuel_rate_l_per_km,
+        "empty_applied_loading_ratio": empty.applied_loading_ratio,
+        "part_loaded_fuel_rate_l_per_km": part.fuel_rate_l_per_km,
+        "full_fuel_rate_l_per_km": full.fuel_rate_l_per_km,
+        "full_applied_loading_ratio": full.applied_loading_ratio,
+        "method": full.method.value,
     }
 
 
@@ -309,10 +334,13 @@ CASES: tuple[VerificationCase, ...] = (
     ),
     VerificationCase(
         case_id="V-FUEL-001",
-        requirement="Loading-ratio interpolation",
-        description="A ratio of 0.25 lies halfway between the light and medium anchors.",
+        requirement="Loading-ratio interpolation between the positions of the row",
+        description=(
+            "The M1 figures belong to loading ratios 0.45, 0.75 and 0.90. A ratio of 0.60 lies "
+            "halfway between the light and medium positions."
+        ),
         hand_calculation=(
-            "fraction = (0.25 - 0) / (0.5 - 0) = 0.5; rate = 4 + 0.5 x (6 - 4) = 5 l/km"
+            "fraction = (0.60 - 0.45) / (0.75 - 0.45) = 0.5; rate = 4 + 0.5 x (6 - 4) = 5 l/km"
         ),
         expected={
             "fuel_rate_l_per_km": 5.0,
@@ -320,6 +348,28 @@ CASES: tuple[VerificationCase, ...] = (
             "confidence": "high",
         },
         compute=_loading_interpolation_actual,
+    ),
+    VerificationCase(
+        case_id="V-FUEL-004",
+        requirement="A ratio outside the positions reads the nearest figure",
+        description=(
+            "Below the light position 0.45 the light figure applies, above the heavy position "
+            "0.90 the heavy figure. Nothing is extrapolated."
+        ),
+        hand_calculation=(
+            "empty, ratio 0: below 0.45, so light = 4 l/km, read at 0.45; "
+            "ratio 0.30: below 0.45, so 4 l/km; "
+            "full, ratio 1: above 0.90, so heavy = 8 l/km, read at 0.90"
+        ),
+        expected={
+            "empty_fuel_rate_l_per_km": 4.0,
+            "empty_applied_loading_ratio": 0.45,
+            "part_loaded_fuel_rate_l_per_km": 4.0,
+            "full_fuel_rate_l_per_km": 8.0,
+            "full_applied_loading_ratio": 0.90,
+            "method": "observed",
+        },
+        compute=_loading_outside_positions_actual,
     ),
     VerificationCase(
         case_id="V-FUEL-002",

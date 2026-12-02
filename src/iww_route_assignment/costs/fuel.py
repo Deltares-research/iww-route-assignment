@@ -22,7 +22,6 @@ from ..domain.enums import (
 from ..domain.models import (
     FuelConsumptionObservation,
     FuelProxyWeights,
-    LoadingAnchors,
     ResolvedFuelRate,
     VesselReference,
 )
@@ -40,7 +39,7 @@ class FuelConsumptionProvider(Protocol):
         loading_ratio: float | None = None,
         loading_category: LoadingCategory | None = None,
     ) -> ResolvedFuelRate:
-        """Resolve fuel use in litres per hour for one request."""
+        """Resolve fuel use in litres per km for one request."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,7 +68,14 @@ class _WaterwayResult:
 
 
 class TableFuelConsumptionProvider:
-    """Resolve unambiguous vessel/waterway observations with configurable coverage policy."""
+    """Resolve unambiguous vessel/waterway observations with configurable coverage policy.
+
+    Every observation carries its own loading anchors: the loading ratios for which the
+    source computed the light, medium and heavy figures. A ratio between two anchors is
+    read on the straight line between their figures. A ratio outside the anchors reads the
+    nearest figure and a note records it. Nothing is extrapolated. All rows of one vessel
+    class must share the same anchors.
+    """
 
     def __init__(
         self,
@@ -77,11 +83,9 @@ class TableFuelConsumptionProvider:
         vessel_references: Iterable[VesselReference] = (),
         *,
         policy: FuelResolutionPolicy = FuelResolutionPolicy.AUDITED_PROXY,
-        loading_anchors: LoadingAnchors | None = None,
         proxy_weights: FuelProxyWeights | None = None,
     ) -> None:
         self._policy = FuelResolutionPolicy(policy)
-        self._loading_anchors = loading_anchors or LoadingAnchors()
         self._proxy_weights = proxy_weights or FuelProxyWeights()
         self._observations: dict[tuple[str, str], FuelConsumptionObservation] = {}
         self._by_vessel: dict[str, list[FuelConsumptionObservation]] = {}
@@ -104,8 +108,13 @@ class TableFuelConsumptionProvider:
         if not self._observations:
             raise ValidationError("At least one fuel observation is required")
 
-        for rows in self._by_vessel.values():
+        for vessel, rows in self._by_vessel.items():
             rows.sort(key=lambda row: (cemt_rank(row.waterway_cemt_class), row.source_row_id))
+            if len({row.loading_anchors for row in rows}) != 1:
+                raise ValidationError(
+                    f"Fuel observations of vessel {vessel!r} state different loading anchors; "
+                    "one vessel class must have one set"
+                )
 
         references = list(vessel_references)
         self._references = {reference.vessel_rws_class: reference for reference in references}
@@ -147,17 +156,22 @@ class TableFuelConsumptionProvider:
         confidence = waterway.confidence
         notes = list(waterway.notes)
         weights_version: str | None = None
+        capacity_scale: float | None = None
+        rate = waterway.rate_l_per_km
         if selected_vessel != requested_vessel:
             method = FuelResolutionMethod.VESSEL_PROXY
             confidence = Confidence.LOW
             weights_version = self._proxy_weights.version
+            capacity_scale = self._capacity_scale(requested_vessel, selected_vessel)
+            rate *= capacity_scale
             notes.append(
                 f"Fuel vessel proxy {requested_vessel} -> {selected_vessel} selected with "
-                f"weights {self._proxy_weights.version}."
+                f"weights {self._proxy_weights.version}; borrowed rate times "
+                f"{capacity_scale:.4g} for the difference in capacity."
             )
 
         return ResolvedFuelRate(
-            fuel_rate_l_per_km=waterway.rate_l_per_km,
+            fuel_rate_l_per_km=rate,
             requested_vessel_rws_class=requested_vessel,
             selected_vessel_rws_class=selected_vessel,
             requested_waterway_cemt_class=requested_waterway,
@@ -177,6 +191,7 @@ class TableFuelConsumptionProvider:
             proxy_distance=proxy_distance,
             proxy_distance_terms=proxy_terms,
             proxy_weights_version=weights_version,
+            proxy_capacity_scale=capacity_scale,
             notes=tuple((*waterway.loading.notes, *notes)),
         )
 
@@ -293,12 +308,13 @@ class TableFuelConsumptionProvider:
         loading_ratio: float | None,
         loading_category: LoadingCategory | None,
     ) -> _LoadingResult:
+        positions = observation.loading_anchors
         if loading_category is not None:
             category = LoadingCategory(loading_category)
             return _LoadingResult(
                 rate_l_per_km=observation.rate_for(category),
                 raw_ratio=None,
-                applied_ratio=self._loading_anchors.value_for(category),
+                applied_ratio=positions.value_for(category),
                 lower_category=category,
                 upper_category=category,
                 fraction=0.0,
@@ -306,15 +322,18 @@ class TableFuelConsumptionProvider:
             )
 
         assert loading_ratio is not None
-        applied = min(1.0, max(0.0, loading_ratio))
+        applied = min(positions.heavy, max(positions.light, loading_ratio))
         notes: tuple[str, ...] = ()
         if not isclose(applied, loading_ratio):
-            notes = (f"loading_ratio {loading_ratio:g} clamped to {applied:g}.",)
+            notes = (
+                f"loading_ratio {loading_ratio:g} lies outside the loading anchors "
+                f"{positions.light:g} to {positions.heavy:g}; clamped to {applied:g}.",
+            )
 
         anchors = (
-            (LoadingCategory.LIGHT, self._loading_anchors.light),
-            (LoadingCategory.MEDIUM, self._loading_anchors.medium),
-            (LoadingCategory.HEAVY, self._loading_anchors.heavy),
+            (LoadingCategory.LIGHT, positions.light),
+            (LoadingCategory.MEDIUM, positions.medium),
+            (LoadingCategory.HEAVY, positions.heavy),
         )
         for category, anchor in anchors:
             if isclose(applied, anchor):
@@ -328,7 +347,7 @@ class TableFuelConsumptionProvider:
                     notes=notes,
                 )
 
-        if applied < self._loading_anchors.medium:
+        if applied < positions.medium:
             lower_category, lower_anchor = anchors[0]
             upper_category, upper_anchor = anchors[1]
         else:
@@ -379,6 +398,14 @@ class TableFuelConsumptionProvider:
             ranked.append((sum(value for _, value in terms), vessel, terms))
         score, vessel, terms = min(ranked, key=lambda item: (item[0], item[1]))
         return vessel, score, terms
+
+    def _capacity_scale(self, requested_vessel: str, selected_vessel: str) -> float:
+        """Factor that sizes a borrowed rate: the capacity ratio to the scaling exponent."""
+        ratio = (
+            self._references[requested_vessel].capacity_t
+            / self._references[selected_vessel].capacity_t
+        )
+        return float(ratio**self._proxy_weights.capacity_scaling_exponent)
 
     def _vessel_distance_terms(
         self, target: VesselReference, candidate: VesselReference

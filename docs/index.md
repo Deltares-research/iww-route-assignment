@@ -23,6 +23,7 @@ Every document in the repository is listed here. If a page is not in this table,
 | Documentation index | `docs/index.md` | Which document do I need. |
 | Workflow | [`docs/workflow.md`](workflow.md) | How do the modules connect, and how do I run and check the whole chain. |
 | Data lineage | [`docs/data-lineage.md`](data-lineage.md) | Where does each input come from, by its source name, and which function makes each file. |
+| Reference values and data | [`docs/reference-values-and-data.md`](reference-values-and-data.md) | Which values come from which source table, what each value is and what is worked out from it. Holds the STREAM, BIVAS and DTV values the model uses. |
 | Architecture | [`docs/architecture.md`](architecture.md) | How are the layers separated and what may import what. |
 | Cost module | [`docs/cost-module.md`](cost-module.md) | Which formulas are applied and what is assumed. |
 | Navigability | [`docs/navigability.md`](navigability.md) | Which physical limits are checked and how they become route-choice penalties. |
@@ -45,6 +46,8 @@ Every document in the repository is listed here. If a page is not in this table,
 | Run a first calculation | [Examples](examples.md#synthetic-repository-example) |
 | Run the whole chain in one call | [Workflow](workflow.md#one-call) |
 | Find where an input value comes from | [Data lineage](data-lineage.md) |
+| See a value taken from a source, such as a STREAM table | [Reference values](reference-values-and-data.md) |
+| See where light, medium and heavy sit on the loading ratio | [Loading positions](reference-values-and-data.md#loading-positions) |
 | Check each step of a run | [Checking a run](workflow.md#checking-a-run) |
 | Look at a result on a map | [The interactive map](workflow.md#the-interactive-map) |
 | Assign trips to the network | [Traffic assignment](assignment.md#running-it) |

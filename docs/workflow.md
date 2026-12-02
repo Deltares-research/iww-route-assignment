@@ -135,10 +135,11 @@ flowchart LR
 | `cost_rates_2021.csv` | `extract_parameter_tables` | `build_shared_inputs` | BIVAS cost rates, columns renamed |
 | `rws_to_cemt.csv` | `extract_parameter_tables` | `build_shared_inputs` | BIVAS class list joined to DTV sizes |
 | `ce_delft_energy_use.csv` | `extract_parameter_tables` | `build_shared_inputs` | energy per km, both CE Delft tables |
+| `ce_delft_loading_positions.csv` | `extract_parameter_tables` | `build_shared_inputs` | the loading ratio behind each light, medium and heavy figure, per vessel class |
 | `bivas_cemt_classes.csv` | `extract_parameter_tables` | nothing | BIVAS waterway classes, for reference |
 | `ship_type_comparison.csv` | `extract_parameter_tables` | nothing | where BIVAS and DTV ship types differ |
 | `cost_rates.csv` | `build_shared_inputs` | `load_cost_inputs` | cost rates per cargo type and vessel class |
-| `fuel_observations.csv` | `build_shared_inputs` | `load_cost_inputs` | litres per km at light, medium and heavy load |
+| `fuel_observations.csv` | `build_shared_inputs` | `load_cost_inputs` | litres per km for light, medium and heavy goods, with their loading ratios |
 | `vessel_references.csv` | `build_shared_inputs` | `load_cost_inputs`, `load_vessel_catalogue` | complete vessel classes, for fuel proxies and the class check |
 | `navigability_vessels.csv` | `build_shared_inputs` | `load_vessel_catalogue` | a loaded and an empty state per class, for the dimension check |
 
@@ -265,7 +266,7 @@ extract_parameter_tables(sources, "parameters", cost_set=3)
 build_shared_inputs("parameters", "reference")
 ```
 
-- `extract_parameter_tables` writes `cost_rates_2021.csv`, `bivas_cemt_classes.csv`, `rws_to_cemt.csv`, `ce_delft_energy_use.csv`, `ship_type_comparison.csv` and `build_report.json`.
+- `extract_parameter_tables` writes `cost_rates_2021.csv`, `bivas_cemt_classes.csv`, `rws_to_cemt.csv`, `ce_delft_energy_use.csv`, `ce_delft_loading_positions.csv`, `ship_type_comparison.csv` and `build_report.json`.
 - `build_shared_inputs` writes `cost_rates.csv`, `fuel_observations.csv`, `vessel_references.csv`, `navigability_vessels.csv` and `build_report.json`. It refuses to write into a folder that already holds files.
 - Both reports list the checksums of what was read and every rule applied.
 

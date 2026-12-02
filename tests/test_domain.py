@@ -7,6 +7,7 @@ from iww_route_assignment import (
     FuelConsumptionObservation,
     FuelProxyWeights,
     LoadingAnchors,
+    LoadingCategory,
     ScenarioCostParameters,
     TripCostInput,
     ValidationError,
@@ -75,6 +76,39 @@ def test_loading_anchors_must_be_ordered() -> None:
         LoadingAnchors(light=0.0, medium=1.0, heavy=0.5)
 
 
+@pytest.mark.parametrize(
+    "values",
+    [
+        (0.4, 0.4, 0.8),  # light equal to medium
+        (-0.1, 0.5, 0.8),  # below 0
+        (0.4, 0.65, 1.1),  # above 1
+        (0.4, float("nan"), 0.8),
+        (0.4, 0.65, float("inf")),
+    ],
+)
+def test_loading_anchors_reject_unordered_and_non_finite_values(
+    values: tuple[float, float, float],
+) -> None:
+    with pytest.raises(ValidationError, match="Loading anchor"):
+        LoadingAnchors(*values)
+
+
+def test_loading_anchors_have_no_default_and_accept_the_bounds() -> None:
+    with pytest.raises(TypeError):
+        LoadingAnchors()  # type: ignore[call-arg]
+    bounds = LoadingAnchors(0.0, 0.5, 1.0)
+    assert (bounds.light, bounds.medium, bounds.heavy) == (0.0, 0.5, 1.0)
+    assert bounds.value_for(LoadingCategory.MEDIUM) == 0.5
+
+
+def test_fuel_observation_requires_positions_and_their_source() -> None:
+    values = ("row", "M1", "I", 1.0, 2.0, 3.0, "test")
+    with pytest.raises(ValidationError, match="loading_anchors must be a LoadingAnchors"):
+        FuelConsumptionObservation(*values, (0.4, 0.65, 0.8), "test")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError, match="loading_source"):
+        FuelConsumptionObservation(*values, LoadingAnchors(0.4, 0.65, 0.8), " ")
+
+
 def test_proxy_weights_require_a_positive_component() -> None:
     weights = FuelProxyWeights()
     values = {
@@ -102,6 +136,8 @@ def test_fuel_observation_normalises_keys() -> None:
         diesel_medium_l_per_km=2.0,
         diesel_heavy_l_per_km=3.0,
         source_dataset="test",
+        loading_anchors=LoadingAnchors(0.4, 0.65, 0.8),
+        loading_source="test",
     )
     assert observation.vessel_rws_class == "BII-6b"
     assert observation.waterway_cemt_class == "VIc"

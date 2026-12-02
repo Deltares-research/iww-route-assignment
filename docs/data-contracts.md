@@ -32,12 +32,18 @@ Required CSV fields:
 | `source_row_id` | stable source identifier |
 | `vessel_rws_class` | canonical or supported alias |
 | `waterway_cemt_class` | ordered CEMT class |
-| `diesel_light_l_per_km` | light-loading fuel rate |
-| `diesel_medium_l_per_km` | medium-loading fuel rate |
-| `diesel_heavy_l_per_km` | heavy-loading fuel rate |
+| `diesel_light_l_per_km` | fuel rate for light goods |
+| `diesel_medium_l_per_km` | fuel rate for medium goods |
+| `diesel_heavy_l_per_km` | fuel rate for heavy goods |
 | `source_dataset` | source and version label |
+| `loading_light_ratio` | loading ratio the light rate belongs to |
+| `loading_medium_ratio` | loading ratio the medium rate belongs to |
+| `loading_heavy_ratio` | loading ratio the heavy rate belongs to |
+| `loading_source` | where the three ratios come from |
 
 The canonical key `(vessel_rws_class, waterway_cemt_class)` must be unique. Fuel has no goods/profile column. Select one source dataset explicitly when notebook sources conflict; never merge or average them silently. Generated CSV index columns are rejected.
+
+The three loading ratios must satisfy `0 <= light < medium < heavy <= 1`. All rows of one vessel class must state the same three. There is no default. The production values are listed in [Reference values](reference-values-and-data.md#loading-positions).
 
 [Back to contents](#contents)
 
@@ -72,7 +78,7 @@ Every column is consumed by exactly one of four consumers, which is the quickest
 | `appearance` | Yes | text | Monetary rate lookup | Selects the cost-rate row only; does not select fuel. |
 | `vessel_rws_class` | Yes | text | Rate lookup and fuel lookup | Used by both `select_cost_rates` and the fuel provider. |
 | `waterway_cemt_class` | Yes | CEMT class | Fuel lookup | Selects or interpolates the fuel row. Does not affect cost rates. |
-| `loading_ratio` | Yes | 0 to 1 | Fuel lookup | Interpolates between loading anchors. Clamped, with a note, if outside the range. |
+| `loading_ratio` | Yes | 0 to 1 | Fuel lookup | Interpolates between the loading positions of the fuel row. Outside them the nearest rate applies, with a note. |
 | `distance_km` | Yes | km | `ArcTravelInput` | Movement time and the only distance-based cost. |
 | `realised_speed_km_per_h` | Yes | km per hour | `ArcTravelInput` | Movement time. Must be greater than zero. |
 | `cargo_t` | Yes | tonnes | `TripCostInput` | Loading and unloading cost. Must be zero on an empty trip. |

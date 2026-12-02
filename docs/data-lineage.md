@@ -32,7 +32,7 @@ Five sources feed the model. The scenario adds four stated assumptions.
 | EuRIS, prepared by fis-crawler | EuRIS is the European portal for fairway information. The fis-crawler project downloads it and builds a routable graph and tables of sections, lock chambers and bridge openings. | section length, speed limit, waterway class, section code, and the width, length, depth and height limits of fairways, locks and bridges | It is the network the ships sail on, across borders, with the physical limit of every structure. |
 | BIVAS database | The database of BIVAS, the inland shipping network model of Rijkswaterstaat. | cost set 3, Kostenkengetallen 2021, from `travel_cost_values`, labelled through `ship_types` and `appearance_types`. `cemt_class` for reference | Its cost figures per vessel class and cargo type are the accepted Dutch figures, so costs agree with BIVAS studies. |
 | DTV ship types | The ship-type list of the Digital Twin Waterway project, one record per RWS vessel class. fis-crawler keeps it in its reference folder. | waterway class, beam, length, loaded and empty draught, height, maximum load | It is the only source with every size the dimension check needs. fis-crawler uses the same list with EuRIS. |
-| CE Delft STREAM | Energy use of inland ships per vessel class and waterway class, at three loads, from the STREAM freight transport study of CE Delft. Entered as two lists in `notebooks/create_fuel_consumption_table.ipynb`. | energy in megajoules per km at light, medium and heavy load, from the general-cargo table and, for classes it lacks, the container table | Fuel is the largest cost part. This is a published source per vessel class and waterway class. |
+| CE Delft STREAM | Diesel use of inland ships per vessel class and waterway class, for light, medium and heavy goods, from the report STREAM Freight Transport 2020 of CE Delft. Entered as two lists in `notebooks/create_fuel_consumption_table.ipynb`. | diesel in megajoules per km for light, medium and heavy goods, from Table 54 (bulk and packaged goods) and, for classes it lacks, Table 55 (containers) | Fuel is the largest cost part. This is a published source per vessel class and waterway class. |
 | Scenario | Four values chosen per run: fuel price, interest rate, cargo waiting time and idle fuel factor. | `ScenarioCostParameters` | They are assumptions, not data, so each run states and records them. See [scenario parameters](cost-module.md#scenario-parameters). |
 
 | Source | File | Read by |
@@ -41,7 +41,7 @@ Five sources feed the model. The scenario adds four stated assumptions.
 | EuRIS | `graph.pickle`, and `edges`, `chambers` and `openings` GeoParquet | `io.load_euris_inputs` |
 | BIVAS | `Bivas.db`, SQLite, opened read-only | `io.read_bivas_cost_rates`, `io.read_bivas_ship_types`, `io.read_bivas_ship_type_table`, `io.read_bivas_cemt_classes` |
 | DTV | `DTV_shiptypes_database.json` | `io.read_dtv_vessel_table`, `io.compare_ship_type_sources` |
-| CE Delft | the fuel notebook | `io.read_energy_use_from_notebook` |
+| CE Delft | the fuel notebook | `io.read_energy_use_from_notebook`, `io.read_loading_positions_from_notebook` |
 
 Not used: the observed distances, times and passage lists in the IVS export, which are kept for route validation. The BIVAS network, fleet, trip and speed tables. The DTV engine power.
 
@@ -125,17 +125,19 @@ Waterway classes come from `cemt_class` through `io.read_bivas_cemt_classes`: `I
 | Step | Function | From | To |
 | --- | --- | --- | --- |
 | Read | `read_energy_use_from_notebook` | notebook lists `vessel_data` (general cargo) and `container_vessel_data`, fields `vessel_rws_class`, `waterway_cemt_class`, `diesel_light`, `diesel_medium`, `diesel_heavy` | `ce_delft_energy_use.csv` with `cargo_profile`, `energy_light_mj_per_km`, `energy_medium_mj_per_km`, `energy_heavy_mj_per_km` |
-| Select and convert | `fuel_observations_from_energy` | `ce_delft_energy_use.csv` | `fuel_observations.csv` with `diesel_light_l_per_km`, `diesel_medium_l_per_km`, `diesel_heavy_l_per_km` |
+| Read | `read_loading_positions_from_notebook` | notebook values `loaded_trip_load_factors`, `container_ship_capacities`, `container_slot_utilisation`, `container_load_t_per_teu` | `ce_delft_loading_positions.csv` with `cargo_profile`, `vessel_rws_class`, `basis`, the numbers of the sum and `loading_light_ratio`, `loading_medium_ratio`, `loading_heavy_ratio` |
+| Select and convert | `fuel_observations_from_energy` | `ce_delft_energy_use.csv`, `ce_delft_loading_positions.csv` | `fuel_observations.csv` with `diesel_light_l_per_km`, `diesel_medium_l_per_km`, `diesel_heavy_l_per_km`, the three loading ratios and `loading_source` |
 | Resolve | `TableFuelConsumptionProvider` through `load_fuel_provider` | `fuel_observations.csv`, `vessel_references.csv` | `fuel_rate_l_per_km` with `fuel_method` and `fuel_confidence` |
 
 Rules:
 
-- **Unit.** The source values are megajoules per km. Litres per km are megajoules per km divided by 36 MJ per litre (`DIESEL_ENERGY_MJ_PER_L`). Example: 50 MJ per km is 1.39 l per km.
+- **Unit.** The source values are diesel in megajoules per km, STREAM Tables 54 and 55. All 43 notebook values match those tables. Litres per km are megajoules per km divided by 36 MJ per litre (`DIESEL_ENERGY_MJ_PER_L`). Example: 291 MJ per km is 8.08 l per km.
 - **Source selection.** The general-cargo table is used. A vessel class that the general table lacks takes its rows from the container table. A class in both uses the general rows only. Rows are never averaged.
-- **Loading.** Light, medium and heavy are loading ratios 0, 0.5 and 1. The rate is interpolated between them.
+- **Loading.** In STREAM, light, medium and heavy are kinds of goods (under 0.4, 0.4 to 1.3 and over 1.3 kg per litre of hold, or 6, 10.5 and 14.5 t per loaded container). Each figure belongs to a loading position, the share of capacity carried on a loaded trip. Bulk ships take the printed load factor of STREAM Table 71. Container ships take TEU capacity times slot utilisation times average load per TEU, divided by load capacity, from Tables 75, 76 and 53. Each row takes the positions of its own table and vessel class. A row without positions stops the build. The rate of a trip is read on the straight line between the two positions around its loading ratio. See [Reference values](reference-values-and-data.md).
+- **Waterway classes.** STREAM gives CEMT I to VIb and the Waal. The Waal rows are stored as class VIc.
 - **Gaps.** A vessel class or waterway class without a row gets a labelled proxy. `fuel_method` says which and `fuel_confidence` rates it. See [fuel resolution](enumerations.md#fuel-resolution-method).
 
-The megajoule unit is inferred from the published STREAM figures. It needs confirmation by the table owner.
+The megajoule unit is confirmed by STREAM Tables 54 and 55. The STREAM emission factors per tonne-km use the same megajoule figures. The kWh per km column of those tables implies 1.82 times as much fuel and is the odd one out, to be confirmed by CE Delft.
 
 For a notebook table in another unit, `io.prepare_notebook_fuel_observations(..., value_unit=...)` takes `MJ_per_km` or `l_per_km`. The unit has no default.
 
@@ -191,9 +193,10 @@ Read by `io.load_euris_inputs`. The full attribute tables are in [EuRIS inputs](
 | `bivas_cemt_classes.csv` | `extract_parameter_tables` | BIVAS `cemt_class` |
 | `rws_to_cemt.csv` | `extract_parameter_tables` | BIVAS `ship_types`, DTV ship types |
 | `ce_delft_energy_use.csv` | `extract_parameter_tables` | the two CE Delft tables |
+| `ce_delft_loading_positions.csv` | `extract_parameter_tables` | STREAM Tables 71, 75, 76 and 53, entered in the fuel notebook |
 | `ship_type_comparison.csv` | `extract_parameter_tables`, through `compare_ship_type_sources` | BIVAS `ship_types` and `cemt_class`, DTV ship types. For checking only, not loaded by a run |
 | `cost_rates.csv` | `build_shared_inputs` | `cost_rates_2021.csv`, unchanged |
-| `fuel_observations.csv` | `build_shared_inputs` | `ce_delft_energy_use.csv` |
+| `fuel_observations.csv` | `build_shared_inputs` | `ce_delft_energy_use.csv`, `ce_delft_loading_positions.csv` |
 | `vessel_references.csv` | `build_shared_inputs` | `rws_to_cemt.csv` |
 | `navigability_vessels.csv` | `build_shared_inputs` | `rws_to_cemt.csv` |
 | `build_report.json` | both | input checksums, rules, row counts, dropped classes. From the extraction also `ship_types_only_in_dtv`, `ship_types_only_in_bivas`, `cemt_class_differences` and `ship_type_value_differences` |
@@ -233,6 +236,7 @@ Each rule that fills, selects or converts a value has a label that travels with 
 | --- | --- | --- |
 | `conversion:MJ-per-km-divided-by-36-MJ-per-litre` | energy to litres | `fuel_observations.csv`, `build_report.json` |
 | `assumption:container-source-for-classes-absent-from-general-v1` | container table used only for classes the general table lacks | `build_report.json` |
+| `assumption:container-loading-ratio-from-slots-utilisation-and-load-per-teu-v1` | loading positions of container ships worked out from STREAM numbers | `build_report.json`, `loading_source` |
 | `assumption:height_m-is-air-draught-for-both-loading-states-v1` | one height for loaded and empty | `navigability_vessels.csv` |
 | `assumption:ivs-segment-overig-is-overig-v1` | segment `Overig` priced with the `overig` rates | `appearance_source` |
 | `mapping:ivs-segment-v1` | the three named segments | `appearance_source` |

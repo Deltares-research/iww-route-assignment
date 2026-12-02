@@ -24,6 +24,7 @@ from iww_route_assignment import (
     CostInputs,
     CostRates,
     FuelConsumptionObservation,
+    LoadingAnchors,
     NetworkEdge,
     RouteCostMetric,
     ScenarioCostParameters,
@@ -67,7 +68,20 @@ COST_INPUTS = CostInputs(
         ),
     ),
     TableFuelConsumptionProvider(
-        [FuelConsumptionObservation("m1-i", "M1", "I", 4.0, 6.0, 8.0, "verification-case")],
+        [
+            FuelConsumptionObservation(
+                "m1-i",
+                "M1",
+                "I",
+                4.0,
+                6.0,
+                8.0,
+                "verification-case",
+                # Round positions keep the hand calculations short: empty, half full, full.
+                LoadingAnchors(0.0, 0.5, 1.0),
+                "verification-case",
+            )
+        ],
         [M1],
     ),
     ScenarioCostParameters(

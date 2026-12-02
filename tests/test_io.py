@@ -64,6 +64,44 @@ def test_missing_required_columns_are_reported(tmp_path: Path) -> None:
         load_fuel_observations_csv(path)
 
 
+def test_fuel_rows_carry_their_loading_positions() -> None:
+    fuel = load_fuel_observations_csv(FIXTURES / "fuel_observations.csv")
+    anchors = fuel[0].loading_anchors
+    assert (anchors.light, anchors.medium, anchors.heavy) == (0.0, 0.5, 1.0)
+    assert fuel[0].loading_source == "synthetic-test:positions"
+
+
+@pytest.mark.parametrize(
+    ("column", "value", "message"),
+    [
+        ("loading_light_ratio", None, "missing value"),
+        ("loading_medium_ratio", "half", "non-numeric value"),
+        ("loading_heavy_ratio", "inf", "must be finite"),
+        ("loading_heavy_ratio", "0.4", "light < medium < heavy"),
+        ("loading_light_ratio", "-0.1", "light < medium < heavy"),
+        ("loading_heavy_ratio", "1.2", "light < medium < heavy"),
+        ("loading_source", None, "missing value"),
+    ],
+)
+def test_bad_loading_positions_are_rejected(
+    tmp_path: Path, column: str, value: object, message: str
+) -> None:
+    table = pd.read_csv(FIXTURES / "fuel_observations.csv", dtype="string")
+    table.loc[0, column] = value
+    path = tmp_path / "fuel.csv"
+    table.to_csv(path, index=False)
+    with pytest.raises(ValidationError, match=message):
+        load_fuel_observations_csv(path)
+
+
+def test_fuel_table_without_loading_positions_is_rejected(tmp_path: Path) -> None:
+    table = pd.read_csv(FIXTURES / "fuel_observations.csv", dtype="string")
+    path = tmp_path / "fuel.csv"
+    table.drop(columns=["loading_light_ratio", "loading_source"]).to_csv(path, index=False)
+    with pytest.raises(ValidationError, match="loading_light_ratio, loading_source"):
+        load_fuel_observations_csv(path)
+
+
 def test_duplicate_cost_keys_are_rejected(tmp_path: Path) -> None:
     table = pd.read_csv(FIXTURES / "cost_rates.csv")
     table = pd.concat((table, table.iloc[[0]]), ignore_index=True)

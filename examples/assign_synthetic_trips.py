@@ -26,6 +26,7 @@ from iww_route_assignment import (
     CostInputs,
     CostRates,
     FuelConsumptionObservation,
+    LoadingAnchors,
     NavigabilityPenalties,
     RouteCostMetric,
     ScenarioCostParameters,
@@ -125,7 +126,20 @@ def example_cost_inputs(scenario: ScenarioCostParameters) -> tuple[CostInputs, V
         for appearance in ("droge_bulk", "natte_bulk")
     )
     fuel = TableFuelConsumptionProvider(
-        [FuelConsumptionObservation("m8-vb", "M8", "Vb", 9.0, 12.0, 15.0, PLACEHOLDER)],
+        [
+            FuelConsumptionObservation(
+                "m8-vb",
+                "M8",
+                "Vb",
+                9.0,
+                12.0,
+                15.0,
+                PLACEHOLDER,
+                # Made-up positions: the figures apply when empty, half loaded and full.
+                LoadingAnchors(0.0, 0.5, 1.0),
+                PLACEHOLDER,
+            )
+        ],
         [m8],
     )
     return CostInputs(rates, fuel, scenario), VesselCatalogue((m8,))

@@ -30,6 +30,8 @@ from .euris import (
     load_euris_structures,
 )
 from .fuel_preparation import (
+    attach_loading_positions,
+    container_loading_ratios,
     prepare_notebook_fuel_observations,
     write_notebook_fuel_observations_csv,
 )
@@ -69,6 +71,7 @@ from .reference_build import (
     fuel_observations_from_energy,
     read_dtv_vessel_table,
     read_energy_use_from_notebook,
+    read_loading_positions_from_notebook,
 )
 from .requests import cost_results_to_frames, load_arc_requests_csv
 from .results import arc_cost_to_record, fuel_resolution_to_record, summarise_fuel_resolutions
@@ -116,6 +119,7 @@ __all__ = [
     "read_bivas_ship_types",
     "read_dtv_vessel_table",
     "read_energy_use_from_notebook",
+    "read_loading_positions_from_notebook",
     "read_trip_frame",
     "run_assignment",
     "run_metadata",
@@ -159,6 +163,8 @@ __all__ = [
     "load_trip_routes_csv",
     "load_vessel_references_csv",
     "load_vessel_type_map_csv",
+    "attach_loading_positions",
+    "container_loading_ratios",
     "prepare_notebook_fuel_observations",
     "select_cost_rates",
     "summarise_fuel_resolutions",

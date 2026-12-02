@@ -75,7 +75,15 @@ Both uses multiply reported time, so the interest rate has no effect on an arc w
 
 ## Fuel resolution
 
-Light, medium and heavy represent ship loading. Default loading anchors are 0, 0.5 and 1. The provider interpolates between adjacent loading observations.
+Light, medium and heavy are the three columns of the source. In CE Delft STREAM they are kinds of goods by weight. Each figure belongs to a loading position: the share of its capacity the ship carries on a loaded trip, for which STREAM computed the figure. Every row of the fuel table states its own three positions in `loading_light_ratio`, `loading_medium_ratio` and `loading_heavy_ratio`. For the M8, C3b, BII-4 and BII-6b they are 0.40, 0.65 and 0.80. For the M1, M2 and M6 they are 0.45, 0.75 and 0.90. For the classes from the container table they are worked out from STREAM numbers. See [Reference values](reference-values-and-data.md#loading-positions) for every value and sum.
+
+For a trip with loading ratio `r`, the provider takes the two positions around `r` and reads the straight line between their figures:
+
+```text
+rate = lower figure + (r - lower position) / (upper position - lower position) * (upper figure - lower figure)
+```
+
+Example, the M8 on class Va with 6.33, 8.08 and 8.50 l/km at 0.40, 0.65 and 0.80, and a trip at 0.73: 8.08 + (0.73 - 0.65) / 0.15 * (8.50 - 8.08) = 8.31 l/km. Below the light position the light figure applies, above the heavy position the heavy figure. Nothing is extrapolated, and the result carries a note. An empty trip reads the light figure. A class that borrows the rows of another class is read at the positions of those rows. All rows of one vessel class must state the same positions.
 
 The fuel key is the vessel class and the waterway class. There is no goods column. When a source has a general and a container table, one is selected before costing and the rows are never merged. See [Data lineage](data-lineage.md#fuel) for the source and the conversion from megajoules per km.
 
@@ -114,12 +122,15 @@ Both metrics report the full cost of the chosen route. A trip whose cost inputs 
 
 ## Known assumptions
 
-- Loading anchors require confirmation against source documentation.
+- The loading positions of the bulk classes are printed in STREAM Table 71. Those of the classes from the container table (M3, BII-1, M9, C3l, M12) are an estimate made here from STREAM Tables 53, 75 and 76, rounded to 2 decimals.
+- Each STREAM figure averages loaded and empty kilometres. The model reads it as the figure of a loaded trip at the loaded-trip load factor.
+- STREAM has no figure for empty sailing alone. Empty trips read the light column.
 - Proxy-distance weights are initial, versioned assumptions.
 - A nearest waterway boundary is low confidence.
 - The STREAM compatibility path is optional and must label placeholders.
-- The fuel source gives energy in megajoules per km. That unit is inferred from the published STREAM figures and needs owner confirmation, as do the redistribution rights.
-- Litres follow from 36 MJ per litre of diesel (`DIESEL_ENERGY_MJ_PER_L`).
+- The fuel source gives diesel in megajoules per km, STREAM Freight Transport 2020 Tables 54 and 55. The redistribution rights still need confirmation.
+- In those tables the kWh per km column implies 1.82 times the printed megajoules (205 g per kWh and 42.7 MJ per kg give 8.75 MJ per kWh, the printed ratio is 4.8). The model uses the megajoule column. A check over the 63 rows of STREAM Tables 22 to 24 shows that the STREAM CO2 factors give back the printed megajoules within 3 %, and that CO2 and NOx both give about half the printed kWh. The kWh column is the odd one out, to be confirmed by CE Delft.
+- Litres follow from 36 MJ per litre of diesel (`DIESEL_ENERGY_MJ_PER_L`). STREAM uses 42.7 MJ per kg and 0.84 kg per litre, which is 35.9 MJ per litre, so the model gives 0.4 % fewer litres.
 - Route assignment uses EuRIS speed limits, not vessel-specific speeds. Penalty sizes come from the previous assignment and are not calibrated.
 
 [Back to contents](#contents)

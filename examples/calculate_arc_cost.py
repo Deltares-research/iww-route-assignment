@@ -9,6 +9,7 @@ from iww_route_assignment import (
     ArcTravelInput,
     CostRates,
     FuelConsumptionObservation,
+    LoadingAnchors,
     LoadingCategory,
     ScenarioCostParameters,
     TableFuelConsumptionProvider,
@@ -34,6 +35,9 @@ def main() -> None:
                 diesel_medium_l_per_km=1.39,
                 diesel_heavy_l_per_km=1.61,
                 source_dataset="synthetic-example",
+                # The figures belong to an M1 that is 45 %, 75 % and 90 % full.
+                loading_anchors=LoadingAnchors(light=0.45, medium=0.75, heavy=0.90),
+                loading_source="synthetic-example",
             ),
         ),
         vessel_references=(VesselReference("M1", "I", 350.0, 5.05, 38.5, 2.2, 1.0),),

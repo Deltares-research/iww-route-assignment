@@ -30,7 +30,7 @@ The templates are not validated fixtures. Synthetic, licence-safe test data live
 | File | Consumed by | Purpose |
 | --- | --- | --- |
 | `arc_cost_requests.csv` | `run_cost_case.py`, `[inputs].arcs` | One row per arc to cost. |
-| `fuel_observations.csv` | `load_fuel_observations_csv` | Litres per km by vessel and waterway, with three loading anchors. No goods/profile column. |
+| `fuel_observations.csv` | `load_fuel_observations_csv` | Litres per km by vessel and waterway for light, medium and heavy goods, with the loading ratio each figure belongs to. No goods/profile column. |
 | `vessel_references.csv` | `load_vessel_references_csv` | Vessel attributes for deterministic proxy selection. |
 | `cost_rates.csv` | `load_cost_rates_csv` | BIVAS rates per appearance and vessel class. |
 | `ivs_trips.csv` | `load_ivs_trips_csv` | IVS trip-register export used to derive arc requests. |

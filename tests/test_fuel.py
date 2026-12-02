@@ -8,12 +8,16 @@ from iww_route_assignment import (
     FallbackFuelConsumptionProvider,
     FuelConsumptionObservation,
     FuelCoverageError,
+    FuelProxyWeights,
     FuelResolutionMethod,
     FuelResolutionPolicy,
+    LoadingAnchors,
     LoadingCategory,
     TableFuelConsumptionProvider,
     ValidationError,
+    VesselReference,
 )
+from iww_route_assignment.assignment import FuelRates
 from iww_route_assignment.io import (
     load_fuel_observations_csv,
     load_vessel_references_csv,
@@ -76,11 +80,15 @@ def test_audited_policy_uses_nearest_boundary_without_extrapolation() -> None:
 def test_nearest_vessel_proxy_exposes_distance_terms() -> None:
     result = _provider().resolve("M3", "Va", loading_category=LoadingCategory.LIGHT)
     assert result.selected_vessel_rws_class == "M2"
-    assert result.fuel_rate_l_per_km == 10.0
+    # The M2 light figure on Va is 10. The M3 holds 700 t and the M2 550 t, so the borrowed
+    # rate is sized by (700 / 550) ** 0.5 = 1.128152: 11.28152 l/km.
+    assert result.fuel_rate_l_per_km == pytest.approx(10.0 * (700 / 550) ** 0.5)
+    assert result.fuel_rate_l_per_km == pytest.approx(11.28152, abs=1e-5)
+    assert result.proxy_capacity_scale == pytest.approx(1.128152, abs=1e-6)
     assert result.method is FuelResolutionMethod.VESSEL_PROXY
     assert result.proxy_distance is not None
     assert dict(result.proxy_distance_terms)["log_capacity"] > 0
-    assert result.proxy_weights_version == "v1"
+    assert result.proxy_weights_version == "v2"
 
 
 def test_proxy_selection_is_independent_of_input_row_order() -> None:
@@ -98,7 +106,7 @@ def test_source_is_preserved_during_vessel_proxy() -> None:
     result = _provider().resolve("M3", "Va", loading_category=LoadingCategory.LIGHT)
     assert result.selected_vessel_rws_class == "M2"
     assert result.source_row_ids == ("general:M2:Va",)
-    assert result.fuel_rate_l_per_km == 10.0
+    assert result.fuel_rate_l_per_km == pytest.approx(11.28152, abs=1e-5)
 
 
 def test_unknown_vessel_without_reference_fails_actionably() -> None:
@@ -116,6 +124,8 @@ def test_duplicate_profile_key_is_rejected() -> None:
         diesel_medium_l_per_km=2.0,
         diesel_heavy_l_per_km=3.0,
         source_dataset="other",
+        loading_anchors=observation.loading_anchors,
+        loading_source="other",
     )
     with pytest.raises(DuplicateFuelObservationError, match="Duplicate fuel observation"):
         TableFuelConsumptionProvider((observation, duplicate))
@@ -162,3 +172,187 @@ def _provider(
         load_vessel_references_csv(FIXTURES / "vessel_references.csv"),
         policy=policy,
     )
+
+
+# Loading positions per row ---------------------------------------------------------------
+# Round figures at the STREAM positions: the M8 group at 0.40, 0.65 and 0.80, the M6 group
+# at 0.45, 0.75 and 0.90. Every expected value below is worked out by hand in the comment.
+LARGE = LoadingAnchors(0.40, 0.65, 0.80)
+SMALL = LoadingAnchors(0.45, 0.75, 0.90)
+POSITIONED = (
+    FuelConsumptionObservation("m8:Va", "M8", "Va", 6.0, 8.0, 9.0, "synthetic", LARGE, "synthetic"),
+    FuelConsumptionObservation(
+        "m8:VIb", "M8", "VIb", 9.0, 11.0, 12.0, "synthetic", LARGE, "synthetic"
+    ),
+    FuelConsumptionObservation("m6:IV", "M6", "IV", 5.0, 6.5, 7.0, "synthetic", SMALL, "synthetic"),
+)
+POSITIONED_REFERENCES = (
+    VesselReference("M8", "Va", 2689.0, 11.4, 110.0, 3.5, 1.4),
+    VesselReference("M6", "IV", 1497.0, 9.5, 85.0, 2.9, 1.2),
+    VesselReference("M7", "IV", 2026.0, 9.5, 105.0, 3.0, 1.2),
+)
+
+
+def _positioned() -> TableFuelConsumptionProvider:
+    return TableFuelConsumptionProvider(POSITIONED, POSITIONED_REFERENCES)
+
+
+def test_ratio_between_two_positions_is_read_on_the_straight_line() -> None:
+    # 0.50 lies between 0.40 and 0.65: (0.50 - 0.40) / 0.25 = 0.4, so 6 + 0.4 x (8 - 6) = 6.8.
+    low = _positioned().resolve("M8", "Va", loading_ratio=0.50)
+    assert low.fuel_rate_l_per_km == pytest.approx(6.8)
+    assert (low.lower_loading_category, low.upper_loading_category) == (
+        LoadingCategory.LIGHT,
+        LoadingCategory.MEDIUM,
+    )
+    assert low.loading_interpolation_fraction == pytest.approx(0.4)
+    assert low.applied_loading_ratio == 0.50
+    assert low.method is FuelResolutionMethod.LOADING_INTERPOLATED
+    assert low.notes == ()
+    # 0.70 lies between 0.65 and 0.80: (0.70 - 0.65) / 0.15 = 1/3, so 8 + 1/3 x (9 - 8).
+    high = _positioned().resolve("M8", "Va", loading_ratio=0.70)
+    assert high.fuel_rate_l_per_km == pytest.approx(8.0 + 1.0 / 3.0)
+    assert high.loading_interpolation_fraction == pytest.approx(1.0 / 3.0)
+
+
+@pytest.mark.parametrize(
+    ("ratio", "rate", "applied"),
+    [
+        (0.0, 6.0, 0.40),  # an empty trip reads the light figure
+        (0.2, 6.0, 0.40),
+        (0.95, 9.0, 0.80),
+        (1.0, 9.0, 0.80),  # a full trip reads the heavy figure
+        (1.2, 9.0, 0.80),
+    ],
+)
+def test_ratio_outside_the_positions_reads_the_nearest_figure(
+    ratio: float, rate: float, applied: float
+) -> None:
+    result = _positioned().resolve("M8", "Va", loading_ratio=ratio)
+    assert result.fuel_rate_l_per_km == rate
+    assert result.raw_loading_ratio == ratio
+    assert result.applied_loading_ratio == applied
+    assert result.loading_interpolation_fraction == 0.0
+    assert result.method is FuelResolutionMethod.OBSERVED
+    assert "outside the loading anchors 0.4 to 0.8" in result.notes[0]
+    assert f"clamped to {applied:g}" in result.notes[0]
+
+
+@pytest.mark.parametrize(
+    ("ratio", "rate", "category"),
+    [
+        (0.40, 6.0, LoadingCategory.LIGHT),
+        (0.65, 8.0, LoadingCategory.MEDIUM),
+        (0.80, 9.0, LoadingCategory.HEAVY),
+    ],
+)
+def test_ratio_on_a_position_reads_the_figure_itself(
+    ratio: float, rate: float, category: LoadingCategory
+) -> None:
+    result = _positioned().resolve("M8", "Va", loading_ratio=ratio)
+    assert result.fuel_rate_l_per_km == rate
+    assert result.lower_loading_category is category
+    assert result.upper_loading_category is category
+    assert result.method is FuelResolutionMethod.OBSERVED
+    assert result.notes == ()
+    by_name = _positioned().resolve("M8", "Va", loading_category=category)
+    assert by_name.fuel_rate_l_per_km == rate
+    assert by_name.applied_loading_ratio == ratio
+    assert by_name.raw_loading_ratio is None
+
+
+def test_each_vessel_class_uses_its_own_positions() -> None:
+    # The same ratio 0.60 on two classes.
+    # M8, positions 0.40 and 0.65: (0.60 - 0.40) / 0.25 = 0.8, so 6 + 0.8 x 2 = 7.6.
+    assert _positioned().resolve("M8", "Va", loading_ratio=0.60).fuel_rate_l_per_km == (
+        pytest.approx(7.6)
+    )
+    # M6, positions 0.45 and 0.75: (0.60 - 0.45) / 0.30 = 0.5, so 5 + 0.5 x 1.5 = 5.75.
+    assert _positioned().resolve("M6", "IV", loading_ratio=0.60).fuel_rate_l_per_km == (
+        pytest.approx(5.75)
+    )
+
+
+def test_a_borrowed_class_brings_its_own_positions() -> None:
+    # The M7 has no rows and borrows the M6. Its ratio 0.60 is read at the M6 positions: 5.75.
+    # The M7 holds 2,026 t and the M6 1,497 t: (2026 / 1497) ** 0.5 = 1.163354, so 6.68929.
+    result = _positioned().resolve("M7", "IV", loading_ratio=0.60)
+    assert result.selected_vessel_rws_class == "M6"
+    assert result.fuel_rate_l_per_km == pytest.approx(6.68929, abs=1e-5)
+    assert result.method is FuelResolutionMethod.VESSEL_PROXY
+    assert result.confidence is Confidence.LOW
+
+
+def test_waterway_interpolation_reads_both_rows_at_their_positions() -> None:
+    # Ratio 0.50: Va reads 6.8 (above). VIb reads 9 + 0.4 x (11 - 9) = 9.8.
+    # VIa has rank 7, between Va (5) and VIb (8): 6.8 + 2/3 x (9.8 - 6.8) = 8.8.
+    result = _positioned().resolve("M8", "VIa", loading_ratio=0.50)
+    assert result.fuel_rate_l_per_km == pytest.approx(8.8)
+    assert result.method is FuelResolutionMethod.WATERWAY_INTERPOLATED
+    assert result.waterway_interpolation_fraction == pytest.approx(2.0 / 3.0)
+    assert result.loading_interpolation_fraction == pytest.approx(0.4)
+
+
+def test_positions_do_not_depend_on_input_row_order() -> None:
+    forward = TableFuelConsumptionProvider(POSITIONED, POSITIONED_REFERENCES)
+    backward = TableFuelConsumptionProvider(
+        tuple(reversed(POSITIONED)), tuple(reversed(POSITIONED_REFERENCES))
+    )
+    for vessel, waterway, ratio in (("M8", "VIa", 0.5), ("M7", "IV", 0.6), ("M8", "IV", 0.0)):
+        assert forward.resolve(vessel, waterway, loading_ratio=ratio) == backward.resolve(
+            vessel, waterway, loading_ratio=ratio
+        )
+
+
+def test_rows_of_one_class_must_share_their_positions() -> None:
+    from dataclasses import replace
+
+    other = replace(POSITIONED[1], loading_anchors=SMALL)
+    with pytest.raises(ValidationError, match="different loading anchors"):
+        TableFuelConsumptionProvider((POSITIONED[0], other))
+
+
+def test_cached_edge_rates_equal_single_lookups() -> None:
+    provider = _positioned()
+    rates = FuelRates(provider)
+    classes = ("Va", "VIa", "VIb", "IV", "Va")
+    for ratio in (0.0, 0.5, 0.73, 1.0):
+        batch = rates.for_edges("M8", classes, ratio)
+        single = tuple(provider.resolve("M8", cemt, loading_ratio=ratio) for cemt in classes)
+        assert batch == single
+
+
+def test_a_borrowed_rate_is_sized_by_the_capacity_ratio() -> None:
+    # The stand-in holds 100 t and reads 8 l/km. A ship of 400 t borrows it:
+    # (400 / 100) ** 0.5 = 2, so 16 l/km. A ship of 25 t: (25 / 100) ** 0.5 = 0.5, so 4 l/km.
+    row = FuelConsumptionObservation(
+        "s:I", "M1", "I", 6.0, 8.0, 9.0, "synthetic", LARGE, "synthetic"
+    )
+    references = (
+        VesselReference("M1", "I", 100.0, 5.0, 40.0, 2.0, 1.0),
+        VesselReference("M2", "I", 400.0, 5.0, 40.0, 2.0, 1.0),
+        VesselReference("M3", "I", 25.0, 5.0, 40.0, 2.0, 1.0),
+    )
+    provider = TableFuelConsumptionProvider((row,), references)
+    bigger = provider.resolve("M2", "I", loading_ratio=0.65)
+    smaller = provider.resolve("M3", "I", loading_ratio=0.65)
+    own = provider.resolve("M1", "I", loading_ratio=0.65)
+    assert (bigger.fuel_rate_l_per_km, bigger.proxy_capacity_scale) == (16.0, 2.0)
+    assert (smaller.fuel_rate_l_per_km, smaller.proxy_capacity_scale) == (4.0, 0.5)
+    assert (own.fuel_rate_l_per_km, own.proxy_capacity_scale) == (8.0, None)
+    assert "times 2 for the difference in capacity" in bigger.notes[-1]
+    # Exponent 0 switches the scaling off. Exponent 1 follows the capacity ratio itself.
+    unscaled = TableFuelConsumptionProvider(
+        (row,), references, proxy_weights=FuelProxyWeights(capacity_scaling_exponent=0.0)
+    )
+    linear = TableFuelConsumptionProvider(
+        (row,), references, proxy_weights=FuelProxyWeights(capacity_scaling_exponent=1.0)
+    )
+    assert unscaled.resolve("M2", "I", loading_ratio=0.65).fuel_rate_l_per_km == 8.0
+    assert linear.resolve("M2", "I", loading_ratio=0.65).fuel_rate_l_per_km == 32.0
+
+
+@pytest.mark.parametrize("exponent", [-0.1, 1.1, float("nan"), float("inf")])
+def test_capacity_scaling_exponent_must_lie_between_zero_and_one(exponent: float) -> None:
+    with pytest.raises(ValidationError, match="capacity_scaling_exponent"):
+        FuelProxyWeights(capacity_scaling_exponent=exponent)
