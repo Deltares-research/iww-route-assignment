@@ -92,7 +92,7 @@ The resolution ladder, in order, stopping at the first step that succeeds:
 | 1 | Exact vessel class and waterway class. | `observed` or `loading_interpolated` | `high` |
 | 2 | Observed waterway classes both below and above the request, interpolated on CEMT rank. | `waterway_interpolated` | `medium` |
 | 3 | Nearest observed waterway class when the request lies outside the observed range. | `waterway_proxy` | `low` |
-| 4 | Nearest vessel class in the same family, then any family, by weighted attribute distance. | `vessel_proxy` | `low` |
+| 4 | Nearest vessel class in the same family, then any family, by weighted attribute distance. The borrowed rate is scaled by the capacity ratio. | `vessel_proxy` | `low` |
 | 5 | Explicit compatibility provider, only through `FallbackFuelConsumptionProvider`. | `stream_fallback` | `fallback` |
 
 Choose `strict` when you must prove that every cost figure rests on a real observation, for example a reference or acceptance run. Choose `audited_proxy` for exploratory and full-network runs, and then control quality with `run.max_low_or_fallback_share` rather than by turning proxies off.
@@ -126,10 +126,10 @@ Under `strict`, only steps 1 and 2 are ever reachable; anything that would need 
 | `loading_interpolated` | One source row, interpolated between two loading positions. |
 | `waterway_interpolated` | Two source rows, interpolated between bounding CEMT classes. |
 | `waterway_proxy` | The nearest observed CEMT class was copied without extrapolation. |
-| `vessel_proxy` | A different vessel class supplied the rate. |
+| `vessel_proxy` | A different vessel class supplied the rate, scaled by the capacity ratio. |
 | `stream_fallback` | The primary provider had no coverage and a labelled compatibility provider answered. |
 
-Every method also writes `fuel_source_row_ids` and `fuel_source_datasets`, so any figure can be traced back to its source rows. `vessel_proxy` additionally writes `fuel_proxy_distance`, `fuel_proxy_distance_terms` and `fuel_proxy_weights_version`.
+Every method also writes `fuel_source_row_ids` and `fuel_source_datasets`, so any figure can be traced back to its source rows. `vessel_proxy` additionally writes `fuel_proxy_distance`, `fuel_proxy_capacity_scale`, `fuel_proxy_distance_terms` and `fuel_proxy_weights_version`.
 
 [Back to contents](#contents)
 
@@ -200,7 +200,7 @@ RWS vessel classes are open text, not a closed enumeration, because the supporte
 | `coupled_convoy` | Class starting with `C` | Coupled convoy. |
 | `other` | Anything else | No family preference applied. |
 
-Proxy distance is the weighted sum of the terms below, from `FuelProxyWeights`. The default weights are version `v1` and are an initial, versioned assumption rather than a calibrated result. The version is written to every proxied result row.
+Proxy distance is the weighted sum of the terms below, from `FuelProxyWeights`. The default weights are version `v2` and are an initial, versioned assumption rather than a calibrated result. The version is written to every proxied result row. A borrowed rate is sized to the ship: it is multiplied by (capacity of the ship / capacity of the stand-in) to the power `capacity_scaling_exponent`. The default is 1, the capacity ratio itself. 0 switches the sizing off. Example: the M7 of 2,026 t borrows 5.83 l/km from the M6 of 1,497 t. 2,026 / 1,497 = 1.353, so the M7 gets 7.89 l/km. The factor is written to `fuel_proxy_capacity_scale`.
 
 | Term | Default weight | Normalisation |
 | --- | --- | --- |

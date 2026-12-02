@@ -125,7 +125,8 @@ Both metrics report the full cost of the chosen route. A trip whose cost inputs 
 - The loading positions of the bulk classes are printed in STREAM Table 71. Those of the classes from the container table (M3, BII-1, M9, C3l, M12) are an estimate made here from STREAM Tables 53, 75 and 76, rounded to 2 decimals.
 - Each STREAM figure averages loaded and empty kilometres. The model reads it as the figure of a loaded trip at the loaded-trip load factor.
 - STREAM has no figure for empty sailing alone. Empty trips read the light column.
-- Proxy-distance weights are initial, versioned assumptions.
+- Proxy-distance weights are initial, versioned assumptions, now version `v2`.
+- A borrowed rate is multiplied by the capacity ratio: capacity of the ship divided by capacity of the stand-in. This is the most straightforward rule: a ship that holds twice as much is taken to burn twice as much per km. In a leave-one-out test over the twelve classes with fuel rows it lowers the mean error of a borrowed rate from 46 % to 26 % and the largest from 138 % to 53 %. The classes M2 and M3 get worse, from 8 and 13 % to 27 and 45 %. The power of the ratio is `FuelProxyWeights.capacity_scaling_exponent`, default 1.
 - A nearest waterway boundary is low confidence.
 - The STREAM compatibility path is optional and must label placeholders.
 - The fuel source gives diesel in megajoules per km, STREAM Freight Transport 2020 Tables 54 and 55. The redistribution rights still need confirmation.

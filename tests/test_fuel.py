@@ -81,10 +81,10 @@ def test_nearest_vessel_proxy_exposes_distance_terms() -> None:
     result = _provider().resolve("M3", "Va", loading_category=LoadingCategory.LIGHT)
     assert result.selected_vessel_rws_class == "M2"
     # The M2 light figure on Va is 10. The M3 holds 700 t and the M2 550 t, so the borrowed
-    # rate is sized by (700 / 550) ** 0.5 = 1.128152: 11.28152 l/km.
-    assert result.fuel_rate_l_per_km == pytest.approx(10.0 * (700 / 550) ** 0.5)
-    assert result.fuel_rate_l_per_km == pytest.approx(11.28152, abs=1e-5)
-    assert result.proxy_capacity_scale == pytest.approx(1.128152, abs=1e-6)
+    # rate is sized by 700 / 550 = 1.272727: 12.72727 l/km.
+    assert result.fuel_rate_l_per_km == pytest.approx(10.0 * 700 / 550)
+    assert result.fuel_rate_l_per_km == pytest.approx(12.72727, abs=1e-5)
+    assert result.proxy_capacity_scale == pytest.approx(1.272727, abs=1e-6)
     assert result.method is FuelResolutionMethod.VESSEL_PROXY
     assert result.proxy_distance is not None
     assert dict(result.proxy_distance_terms)["log_capacity"] > 0
@@ -106,7 +106,7 @@ def test_source_is_preserved_during_vessel_proxy() -> None:
     result = _provider().resolve("M3", "Va", loading_category=LoadingCategory.LIGHT)
     assert result.selected_vessel_rws_class == "M2"
     assert result.source_row_ids == ("general:M2:Va",)
-    assert result.fuel_rate_l_per_km == pytest.approx(11.28152, abs=1e-5)
+    assert result.fuel_rate_l_per_km == pytest.approx(12.72727, abs=1e-5)
 
 
 def test_unknown_vessel_without_reference_fails_actionably() -> None:
@@ -275,10 +275,10 @@ def test_each_vessel_class_uses_its_own_positions() -> None:
 
 def test_a_borrowed_class_brings_its_own_positions() -> None:
     # The M7 has no rows and borrows the M6. Its ratio 0.60 is read at the M6 positions: 5.75.
-    # The M7 holds 2,026 t and the M6 1,497 t: (2026 / 1497) ** 0.5 = 1.163354, so 6.68929.
+    # The M7 holds 2,026 t and the M6 1,497 t: 2026 / 1497 = 1.353373, so 5.75 x 1.353373 = 7.78190.
     result = _positioned().resolve("M7", "IV", loading_ratio=0.60)
     assert result.selected_vessel_rws_class == "M6"
-    assert result.fuel_rate_l_per_km == pytest.approx(6.68929, abs=1e-5)
+    assert result.fuel_rate_l_per_km == pytest.approx(7.78190, abs=1e-5)
     assert result.method is FuelResolutionMethod.VESSEL_PROXY
     assert result.confidence is Confidence.LOW
 
@@ -324,7 +324,7 @@ def test_cached_edge_rates_equal_single_lookups() -> None:
 
 def test_a_borrowed_rate_is_sized_by_the_capacity_ratio() -> None:
     # The stand-in holds 100 t and reads 8 l/km. A ship of 400 t borrows it:
-    # (400 / 100) ** 0.5 = 2, so 16 l/km. A ship of 25 t: (25 / 100) ** 0.5 = 0.5, so 4 l/km.
+    # 400 / 100 = 4, so 32 l/km. A ship of 25 t: 25 / 100 = 0.25, so 2 l/km.
     row = FuelConsumptionObservation(
         "s:I", "M1", "I", 6.0, 8.0, 9.0, "synthetic", LARGE, "synthetic"
     )
@@ -337,19 +337,19 @@ def test_a_borrowed_rate_is_sized_by_the_capacity_ratio() -> None:
     bigger = provider.resolve("M2", "I", loading_ratio=0.65)
     smaller = provider.resolve("M3", "I", loading_ratio=0.65)
     own = provider.resolve("M1", "I", loading_ratio=0.65)
-    assert (bigger.fuel_rate_l_per_km, bigger.proxy_capacity_scale) == (16.0, 2.0)
-    assert (smaller.fuel_rate_l_per_km, smaller.proxy_capacity_scale) == (4.0, 0.5)
+    assert (bigger.fuel_rate_l_per_km, bigger.proxy_capacity_scale) == (32.0, 4.0)
+    assert (smaller.fuel_rate_l_per_km, smaller.proxy_capacity_scale) == (2.0, 0.25)
     assert (own.fuel_rate_l_per_km, own.proxy_capacity_scale) == (8.0, None)
-    assert "times 2 for the difference in capacity" in bigger.notes[-1]
-    # Exponent 0 switches the scaling off. Exponent 1 follows the capacity ratio itself.
+    assert "times 4 for the difference in capacity" in bigger.notes[-1]
+    # Exponent 0 switches the scaling off. Exponent 0.5 takes the square root of the ratio.
     unscaled = TableFuelConsumptionProvider(
         (row,), references, proxy_weights=FuelProxyWeights(capacity_scaling_exponent=0.0)
     )
-    linear = TableFuelConsumptionProvider(
-        (row,), references, proxy_weights=FuelProxyWeights(capacity_scaling_exponent=1.0)
+    root = TableFuelConsumptionProvider(
+        (row,), references, proxy_weights=FuelProxyWeights(capacity_scaling_exponent=0.5)
     )
     assert unscaled.resolve("M2", "I", loading_ratio=0.65).fuel_rate_l_per_km == 8.0
-    assert linear.resolve("M2", "I", loading_ratio=0.65).fuel_rate_l_per_km == 32.0
+    assert root.resolve("M2", "I", loading_ratio=0.65).fuel_rate_l_per_km == 16.0
 
 
 @pytest.mark.parametrize("exponent", [-0.1, 1.1, float("nan"), float("inf")])

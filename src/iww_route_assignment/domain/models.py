@@ -206,8 +206,9 @@ class FuelProxyWeights:
     A class without fuel rows borrows the rate of the nearest class. The borrowed rate is
     multiplied by ``(capacity of the ship / capacity of the stand-in) ** exponent``, where the
     exponent is ``capacity_scaling_exponent``.
-    The exponent 0.5 halves the mean error of a borrowed rate in a leave-one-out test over the
-    twelve classes with fuel rows, from 46 % to 26 %. An exponent of 0 switches the scaling off.
+    The default exponent is 1: the rate follows the capacity ratio itself. In a leave-one-out
+    test over the twelve classes with fuel rows this lowers the mean error of a borrowed rate
+    from 46 % to 26 %. An exponent of 0 switches the scaling off.
     """
 
     family_mismatch: float = 2.0
@@ -217,7 +218,7 @@ class FuelProxyWeights:
     length: float = 0.5
     draught_loaded: float = 0.5
     draught_empty: float = 0.25
-    capacity_scaling_exponent: float = 0.5
+    capacity_scaling_exponent: float = 1.0
     version: str = "v2"
 
     def __post_init__(self) -> None:

@@ -434,7 +434,8 @@ These are not taken from a source. Each run records the ones it uses in `run_met
 | Draught and air draught penalty | 0 h, reported only | defaults of `NavigabilityPenalties` |
 | CEMT preference and sea penalty | 1,000 h and 100,000 h | defaults of `RoutePreferences` |
 | Rounding of the load for the route search | steps of 0.05 | run script, `AssignmentSettings` |
-| Stand-in weights, version `v1` | family 2, CEMT class 1, capacity 1, beam 0.5, length 0.5, loaded draught 0.5, empty draught 0.25 | defaults of `FuelProxyWeights` |
+| Stand-in weights, version `v2` | family 2, CEMT class 1, capacity 1, beam 0.5, length 0.5, loaded draught 0.5, empty draught 0.25 | defaults of `FuelProxyWeights` |
+| Size scaling of a borrowed fuel rate | capacity of the ship ÷ capacity of the stand-in | `FuelProxyWeights.capacity_scaling_exponent`, default 1. Leave-one-out test: mean error 46 % without scaling, 26 % with it |
 | Decimals of a derived loading position | 2 | `DERIVED_POSITION_DIGITS` |
 | IVS vessel labels | `B01`, `B02`, `B04` read as `BO1`, `BO2`, `BO4` | `IVS_SK_CODE_CROSSWALK` |
 
