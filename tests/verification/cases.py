@@ -472,6 +472,128 @@ def _assignment_cases() -> tuple[VerificationCase, ...]:
             },
             compute=a.rounded_load_actual,
         ),
+        VerificationCase(
+            case_id="V-ASSIGN-005",
+            requirement="A borrowed fuel rate is sized by capacity and traceable in the outputs",
+            description=(
+                "M2 (700 t) has no fuel row and borrows from M1 (350 t), the only class with "
+                "fuel rows. It carries 175 t against a trip capacity of 350 t."
+            ),
+            hand_calculation=(
+                "ratio 175/350 = 0.5, M1 reads 6 l/km; scale 700/350 = 2, so 12 l/km. "
+                "A-B-D 10 x 20 + 30 x 2 + 12 x 20 x 2 = 740; "
+                "A-C-D 10 x 30 + 30 x 1.5 + 12 x 30 x 2 = 1065, so A-B-D at 740. "
+                "fuel 12 x 20 = 240 l; fixed 2 x 175 + 3 x 175 + 7 x 2 = 889; total 1629"
+            ),
+            expected={
+                "route": "A-B-D",
+                "fuel_method": "vessel_proxy",
+                "fuel_selected_vessel_rws_class": "M1",
+                "fuel_source_row_ids": '["m1-i"]',
+                "fuel_proxy_capacity_scale": 2.0,
+                "fuel_rate_l_per_km": 12.0,
+                "fuel_l": 240.0,
+                "route_weight_eur": 740.0,
+                "reported_total_cost_eur": 1629.0,
+                "fuel_lowest_confidence": "low",
+            },
+            compute=a.borrowed_fuel_actual,
+        ),
+        VerificationCase(
+            case_id="V-ASSIGN-006",
+            requirement="Under the cost metric a penalty is priced at the hourly rate, in choice "
+            "cost only",
+            description="A German lock 4.55 m wide on B-D. Empty M1, beam 5.05 m, cost metric.",
+            hand_calculation=(
+                "penalty 5 h x (5.05 - 4.55) = 2.5 h, priced 30 x 2.5 = 75. "
+                "A-B-D reported 200 + 60 + 4 x 20 x 2 = 420, choice 420 + 75 = 495; "
+                "A-C-D 300 + 45 + 240 = 585, so A-B-D. "
+                "section B-D reported 100 + 30 + 80 = 210, choice 285. "
+                "reported time 2 h, choice time 4.5 h"
+            ),
+            expected={
+                "route": "A-B-D",
+                "penalty_total_h": 2.5,
+                "penalised_section_count": 1,
+                "reported_time_h": 2.0,
+                "choice_time_h": 4.5,
+                "route_weight_eur": 495.0,
+                "reported_total_cost_eur": 420.0,
+                "choice_total_cost_eur": 495.0,
+                "total_cost_eur": 495.0,
+                "edge_b_d_penalty_beam_h": 2.5,
+                "edge_b_d_choice_cost_eur": 285.0,
+                "edge_b_d_reported_cost_eur": 210.0,
+            },
+            compute=a.priced_penalty_actual,
+        ),
+        VerificationCase(
+            case_id="V-ASSIGN-007",
+            requirement="A trip that starts and ends at one node sails nothing and keeps its "
+            "fixed cost",
+            description="Origin and destination both snap to node A. 175 t on board.",
+            hand_calculation=(
+                "no section, so 0 km, 0 h, 0 l; fixed 2 x 175 + 3 x 175 + 7 x 2 = 889; total 889"
+            ),
+            expected={
+                "status": "success",
+                "n_edges": 0,
+                "sailed_edge_rows": 0,
+                "used_edge_rows": 0,
+                "distance_km": 0.0,
+                "reported_time_h": 0.0,
+                "fuel_l": 0.0,
+                "fixed_cost_eur": 889.0,
+                "reported_total_cost_eur": 889.0,
+                "total_cost_eur": 889.0,
+                "fuel_lowest_confidence": "",
+            },
+            compute=a.no_sailing_actual,
+        ),
+        VerificationCase(
+            case_id="V-ASSIGN-008",
+            requirement="Fuel is read at the loading ratios its row states, never outside them",
+            description=(
+                "The M1 figures 4, 6 and 8 l/km belong to loading ratios 0.45, 0.75 and 0.90. "
+                "Trips: empty, 210 t and 350 t of 350 t, all on A-B-D."
+            ),
+            hand_calculation=(
+                "empty: below 0.45, reads 4 l/km; 200 + 60 + 4 x 20 x 2 = 420. "
+                "210 t: ratio 0.6, 4 + 2 x (0.6 - 0.45) / 0.3 = 5 l/km; 200 + 60 + 200 = 460; "
+                "fixed 5 x 210 + 14 = 1064; total 1524. "
+                "350 t: ratio 1 above 0.90, reads 8 l/km; 200 + 60 + 320 = 580; "
+                "fixed 5 x 350 + 14 = 1764; total 2344"
+            ),
+            expected={
+                "empty_fuel_rate_l_per_km": 4.0,
+                "empty_fuel_method": "observed",
+                "empty_reported_total_cost_eur": 420.0,
+                "loaded_0_60_fuel_rate_l_per_km": 5.0,
+                "loaded_0_60_fuel_method": "loading_interpolated",
+                "loaded_0_60_reported_total_cost_eur": 1524.0,
+                "full_fuel_rate_l_per_km": 8.0,
+                "full_fuel_method": "observed",
+                "full_reported_total_cost_eur": 2344.0,
+            },
+            compute=a.loading_positions_actual,
+        ),
+        VerificationCase(
+            case_id="V-ASSIGN-009",
+            requirement="A trip without a connected route is reported, not priced",
+            description="The destination lies on section E-F, which no section joins to A.",
+            hand_calculation=(
+                "two network parts, no route from A to F: status no_path, no sailed section, "
+                "no cost value"
+            ),
+            expected={
+                "status": "no_path",
+                "detail": "no path in network",
+                "network_components": 2,
+                "sailed_edge_rows": 0,
+                "filled_cost_columns": 0,
+            },
+            compute=a.no_path_actual,
+        ),
     )
 
 

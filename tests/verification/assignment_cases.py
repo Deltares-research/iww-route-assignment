@@ -10,6 +10,7 @@ ratio 0, 0.5 and 1.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import geopandas as gpd
@@ -184,4 +185,158 @@ def rounded_load_actual() -> dict[str, Any]:
         "routing_loading_ratio": trip_table.loc[0, "routing_loading_ratio"],
         "fuel_l": trip_table.loc[0, "fuel_l"],
         "reported_total_cost_eur": trip_table.loc[0, "reported_total_cost_eur"],
+    }
+
+
+# A class without fuel rows -------------------------------------------------------------------
+# M2 has the size of M1 and twice its capacity, cost rates of its own and no fuel row. M1 is
+# the only class with fuel rows, so M2 borrows from it whatever the stand-in weights are.
+M2 = VesselReference("M2", "I", 700.0, 5.05, 38.5, 2.2, 1.0)
+_M1_RATES = COST_INPUTS.rates[0]
+_M1_FUEL_ROW = FuelConsumptionObservation(
+    "m1-i", "M1", "I", 4.0, 6.0, 8.0, "verification-case", LoadingAnchors(0.0, 0.5, 1.0), "case"
+)
+
+
+def _trips_of(vessel: str, *cargo_t: float, destination: tuple[float, float]) -> AssignmentTrips:
+    trips = tuple(
+        TripObservation(
+            f"trip-{i}",
+            "NLAAA",
+            "NLDDD",
+            None,
+            350.0,
+            cargo,
+            None,
+            "",
+            "verification-case",
+            vessel_rws_class=vessel,
+            appearance="droge_bulk",
+            appearance_source="verification-case",
+        )
+        for i, cargo in enumerate(cargo_t)
+    )
+    count = len(trips)
+    return AssignmentTrips(
+        trips,
+        gpd.GeoSeries([Point(4.99, 52.0)] * count, crs="EPSG:4326"),
+        gpd.GeoSeries([Point(destination)] * count, crs="EPSG:4326"),
+    )
+
+
+def borrowed_fuel_actual() -> dict[str, Any]:
+    cost_inputs = CostInputs(
+        (_M1_RATES, replace(_M1_RATES, vessel_rws_class="M2")),
+        TableFuelConsumptionProvider([_M1_FUEL_ROW], [M1, M2]),
+        COST_INPUTS.scenario,
+    )
+    result = assign_traffic(
+        _trips_of("M2", 175.0, destination=(5.21, 52.0)),
+        NETWORK,
+        cost_inputs,
+        VesselCatalogue((M1, M2)),
+    )
+    trip_row, edge = result.trips.iloc[0], result.trip_edges.iloc[0]
+    return {
+        "route": _route(result),
+        "fuel_method": edge["fuel_method"],
+        "fuel_selected_vessel_rws_class": edge["fuel_selected_vessel_rws_class"],
+        "fuel_source_row_ids": edge["fuel_source_row_ids"],
+        "fuel_proxy_capacity_scale": edge["fuel_proxy_capacity_scale"],
+        "fuel_rate_l_per_km": edge["fuel_rate_l_per_km"],
+        "fuel_l": trip_row["fuel_l"],
+        "route_weight_eur": trip_row["route_weight"],
+        "reported_total_cost_eur": trip_row["reported_total_cost_eur"],
+        "fuel_lowest_confidence": trip_row["fuel_lowest_confidence"],
+    }
+
+
+def priced_penalty_actual() -> dict[str, Any]:
+    lock = ArcRestriction("B|D", "DELOCK", StructureType.LOCK, "verification-case", max_beam_m=4.55)
+    result = assign_traffic(_trips(0.0), NETWORK, COST_INPUTS, CATALOGUE, [lock])
+    trip_row, edges = result.trips.iloc[0], result.trip_edges
+    return {
+        "route": _route(result),
+        "penalty_total_h": trip_row["penalty_total_h"],
+        "penalised_section_count": trip_row["penalised_section_count"],
+        "reported_time_h": trip_row["reported_time_h"],
+        "choice_time_h": trip_row["choice_time_h"],
+        "route_weight_eur": trip_row["route_weight"],
+        "reported_total_cost_eur": trip_row["reported_total_cost_eur"],
+        "choice_total_cost_eur": trip_row["choice_total_cost_eur"],
+        "total_cost_eur": trip_row["total_cost_eur"],
+        "edge_b_d_penalty_beam_h": edges.loc[edges["arc_id"] == "B|D", "penalty_beam_h"].iloc[0],
+        "edge_b_d_choice_cost_eur": edges.loc[edges["arc_id"] == "B|D", "choice_cost_eur"].iloc[0],
+        "edge_b_d_reported_cost_eur": edges.loc[edges["arc_id"] == "B|D", "reported_cost_eur"].iloc[
+            0
+        ],
+    }
+
+
+def no_sailing_actual() -> dict[str, Any]:
+    """Origin and destination both lie at node A."""
+    result = assign_traffic(
+        _trips_of("M1", 175.0, destination=(4.99, 52.0)), NETWORK, COST_INPUTS, CATALOGUE
+    )
+    trip_row = result.trips.iloc[0]
+    return {
+        "status": trip_row["status"],
+        "n_edges": trip_row["n_edges"],
+        "sailed_edge_rows": len(result.trip_edges),
+        "used_edge_rows": len(result.intensity),
+        "distance_km": trip_row["distance_km"],
+        "reported_time_h": trip_row["reported_time_h"],
+        "fuel_l": trip_row["fuel_l"],
+        "fixed_cost_eur": trip_row["fixed_cost_eur"],
+        "reported_total_cost_eur": trip_row["reported_total_cost_eur"],
+        "total_cost_eur": trip_row["total_cost_eur"],
+        "fuel_lowest_confidence": trip_row["fuel_lowest_confidence"],
+    }
+
+
+def loading_positions_actual() -> dict[str, Any]:
+    """Fuel figures that belong to loading ratios 0.45, 0.75 and 0.90, as in STREAM."""
+    row = replace(_M1_FUEL_ROW, loading_anchors=LoadingAnchors(0.45, 0.75, 0.90))
+    cost_inputs = CostInputs(
+        (_M1_RATES,), TableFuelConsumptionProvider([row], [M1]), COST_INPUTS.scenario
+    )
+    result = assign_traffic(
+        _trips_of("M1", 0.0, 210.0, 350.0, destination=(5.21, 52.0)),
+        NETWORK,
+        cost_inputs,
+        CATALOGUE,
+    )
+    first = result.trip_edges.groupby("voyage_index").first()
+    actual: dict[str, Any] = {}
+    for index, name in enumerate(("empty", "loaded_0_60", "full")):
+        actual[f"{name}_fuel_rate_l_per_km"] = first.loc[index, "fuel_rate_l_per_km"]
+        actual[f"{name}_fuel_method"] = first.loc[index, "fuel_method"]
+        actual[f"{name}_reported_total_cost_eur"] = result.trips.loc[
+            index, "reported_total_cost_eur"
+        ]
+    return actual
+
+
+def no_path_actual() -> dict[str, Any]:
+    """The destination lies on a section that is not connected to the origin."""
+    network = AssignmentNetwork(
+        (*NETWORK.edges, NetworkEdge("E|F", "E", "F", 10.0, 10.0, waterway_cemt_class="I")),
+        ("A", "B", "C", "D", "E", "F"),
+        np.array([(5.0, 52.0), (5.1, 52.05), (5.1, 51.95), (5.2, 52.0), (6.0, 52.0), (6.1, 52.0)]),
+        (None,) * 5,
+    )
+    result = assign_traffic(
+        _trips_of("M1", 175.0, destination=(6.11, 52.0)), network, COST_INPUTS, CATALOGUE
+    )
+    trip_row = result.trips.iloc[0]
+    return {
+        "status": trip_row["status"],
+        "detail": trip_row["detail"],
+        "network_components": result.summary["network_components"],
+        "sailed_edge_rows": len(result.trip_edges),
+        "filled_cost_columns": int(
+            trip_row[["distance_km", "fuel_l", "reported_total_cost_eur", "total_cost_eur"]]
+            .notna()
+            .sum()
+        ),
     }
