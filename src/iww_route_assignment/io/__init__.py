@@ -62,6 +62,7 @@ from .navigability import (
     load_navigability_vessels_csv,
     route_navigability_to_frames,
 )
+from .output_audit import audit_assignment_outputs, audit_failures, explain_trip
 from .provenance import run_metadata, sha256_file, to_record, write_json
 from .reference_build import (
     ParameterSources,
@@ -122,6 +123,9 @@ __all__ = [
     "read_loading_positions_from_notebook",
     "read_trip_frame",
     "run_assignment",
+    "audit_assignment_outputs",
+    "audit_failures",
+    "explain_trip",
     "run_metadata",
     "sha256_file",
     "to_record",
