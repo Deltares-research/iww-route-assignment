@@ -13,6 +13,7 @@ from iww_route_assignment import (
     ArcTravelInput,
     CostRates,
     FuelConsumptionObservation,
+    LoadingAnchors,
     LoadingCategory,
     ScenarioCostParameters,
     TableFuelConsumptionProvider,
@@ -31,6 +32,8 @@ def run(row_count: int) -> dict[str, float | int | str]:
                 37.0,
                 50.0,
                 58.0,
+                "synthetic-benchmark",
+                LoadingAnchors(0.45, 0.75, 0.90),
                 "synthetic-benchmark",
             ),
         )

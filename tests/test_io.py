@@ -37,7 +37,7 @@ def test_load_fuel_provider_convenience() -> None:
         FIXTURES / "fuel_observations.csv", FIXTURES / "vessel_references.csv"
     )
     result = provider.resolve("M1", "I", loading_category=LoadingCategory.LIGHT)
-    assert result.fuel_rate_l_per_h == 40.0
+    assert result.fuel_rate_l_per_km == 4.0
 
 
 def test_generated_index_csv_is_not_silently_treated_as_normalised(
@@ -61,6 +61,44 @@ def test_missing_required_columns_are_reported(tmp_path: Path) -> None:
     path = tmp_path / "incomplete.csv"
     path.write_text("source_row_id\nrow-1\n", encoding="utf-8")
     with pytest.raises(ValidationError, match="missing required columns"):
+        load_fuel_observations_csv(path)
+
+
+def test_fuel_rows_carry_their_loading_positions() -> None:
+    fuel = load_fuel_observations_csv(FIXTURES / "fuel_observations.csv")
+    anchors = fuel[0].loading_anchors
+    assert (anchors.light, anchors.medium, anchors.heavy) == (0.0, 0.5, 1.0)
+    assert fuel[0].loading_source == "synthetic-test:positions"
+
+
+@pytest.mark.parametrize(
+    ("column", "value", "message"),
+    [
+        ("loading_light_ratio", None, "missing value"),
+        ("loading_medium_ratio", "half", "non-numeric value"),
+        ("loading_heavy_ratio", "inf", "must be finite"),
+        ("loading_heavy_ratio", "0.4", "light < medium < heavy"),
+        ("loading_light_ratio", "-0.1", "light < medium < heavy"),
+        ("loading_heavy_ratio", "1.2", "light < medium < heavy"),
+        ("loading_source", None, "missing value"),
+    ],
+)
+def test_bad_loading_positions_are_rejected(
+    tmp_path: Path, column: str, value: object, message: str
+) -> None:
+    table = pd.read_csv(FIXTURES / "fuel_observations.csv", dtype="string")
+    table.loc[0, column] = value
+    path = tmp_path / "fuel.csv"
+    table.to_csv(path, index=False)
+    with pytest.raises(ValidationError, match=message):
+        load_fuel_observations_csv(path)
+
+
+def test_fuel_table_without_loading_positions_is_rejected(tmp_path: Path) -> None:
+    table = pd.read_csv(FIXTURES / "fuel_observations.csv", dtype="string")
+    path = tmp_path / "fuel.csv"
+    table.drop(columns=["loading_light_ratio", "loading_source"]).to_csv(path, index=False)
+    with pytest.raises(ValidationError, match="loading_light_ratio, loading_source"):
         load_fuel_observations_csv(path)
 
 

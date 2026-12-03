@@ -90,20 +90,61 @@ class ScenarioCostParameters:
 
 
 @dataclass(frozen=True, slots=True)
+class LoadingAnchors:
+    """Loading ratios at which the light, medium and heavy fuel figures of one row apply.
+
+    The positions belong to the source row. CE Delft STREAM computed its light, medium and
+    heavy figures for a ship that is, for example, 40 %, 65 % and 80 % full on a loaded
+    trip. There is no default: every fuel observation states its own positions.
+    """
+
+    light: float
+    medium: float
+    heavy: float
+
+    def __post_init__(self) -> None:
+        for name in ("light", "medium", "heavy"):
+            value = getattr(self, name)
+            if not isfinite(value):
+                raise ValidationError(f"Loading anchor {name} must be finite")
+        if not 0 <= self.light < self.medium < self.heavy <= 1:
+            raise ValidationError("Loading anchors must satisfy 0 <= light < medium < heavy <= 1")
+
+    def value_for(self, category: LoadingCategory) -> float:
+        """Return the loading ratio of a category."""
+        return {
+            LoadingCategory.LIGHT: self.light,
+            LoadingCategory.MEDIUM: self.medium,
+            LoadingCategory.HEAVY: self.heavy,
+        }[LoadingCategory(category)]
+
+
+@dataclass(frozen=True, slots=True)
 class FuelConsumptionObservation:
-    """Observed fuel use for one vessel and waterway from a selected source."""
+    """Observed fuel use for one vessel and waterway from a selected source.
+
+    ``loading_anchors`` are the loading ratios for which the source computed the light,
+    medium and heavy figures. ``loading_source`` says where those ratios come from.
+    """
 
     source_row_id: str
     vessel_rws_class: str
     waterway_cemt_class: str
-    diesel_light_l_per_h: float
-    diesel_medium_l_per_h: float
-    diesel_heavy_l_per_h: float
+    diesel_light_l_per_km: float
+    diesel_medium_l_per_km: float
+    diesel_heavy_l_per_km: float
     source_dataset: str
+    loading_anchors: LoadingAnchors
+    loading_source: str
 
     def __post_init__(self) -> None:
         object.__setattr__(
             self, "source_row_id", _required_text("source_row_id", self.source_row_id)
+        )
+        if not isinstance(self.loading_anchors, LoadingAnchors):
+            raise ValidationError("loading_anchors must be a LoadingAnchors value")
+        object.__setattr__(
+            self, "loading_source", _required_text("loading_source", self.loading_source)
         )
         object.__setattr__(self, "vessel_rws_class", normalise_rws_class(self.vessel_rws_class))
         object.__setattr__(
@@ -113,18 +154,18 @@ class FuelConsumptionObservation:
             self, "source_dataset", _required_text("source_dataset", self.source_dataset)
         )
         for name in (
-            "diesel_light_l_per_h",
-            "diesel_medium_l_per_h",
-            "diesel_heavy_l_per_h",
+            "diesel_light_l_per_km",
+            "diesel_medium_l_per_km",
+            "diesel_heavy_l_per_km",
         ):
             _finite_non_negative(name, getattr(self, name))
 
     def rate_for(self, category: LoadingCategory) -> float:
         """Return the observed rate for a loading category."""
         rates = {
-            LoadingCategory.LIGHT: self.diesel_light_l_per_h,
-            LoadingCategory.MEDIUM: self.diesel_medium_l_per_h,
-            LoadingCategory.HEAVY: self.diesel_heavy_l_per_h,
+            LoadingCategory.LIGHT: self.diesel_light_l_per_km,
+            LoadingCategory.MEDIUM: self.diesel_medium_l_per_km,
+            LoadingCategory.HEAVY: self.diesel_heavy_l_per_km,
         }
         return rates[LoadingCategory(category)]
 
@@ -159,44 +200,35 @@ class VesselReference:
 
 
 @dataclass(frozen=True, slots=True)
-class LoadingAnchors:
-    """Loading-ratio positions for light, medium and heavy observations."""
-
-    light: float = 0.0
-    medium: float = 0.5
-    heavy: float = 1.0
-
-    def __post_init__(self) -> None:
-        for name in ("light", "medium", "heavy"):
-            value = getattr(self, name)
-            if not isfinite(value):
-                raise ValidationError(f"Loading anchor {name} must be finite")
-        if not 0 <= self.light < self.medium < self.heavy <= 1:
-            raise ValidationError("Loading anchors must satisfy 0 <= light < medium < heavy <= 1")
-
-    def value_for(self, category: LoadingCategory) -> float:
-        """Return the configured ratio for a category."""
-        return {
-            LoadingCategory.LIGHT: self.light,
-            LoadingCategory.MEDIUM: self.medium,
-            LoadingCategory.HEAVY: self.heavy,
-        }[LoadingCategory(category)]
-
-
-@dataclass(frozen=True, slots=True)
 class FuelProxyWeights:
-    """Versioned relative weights for nearest-vessel selection."""
+    """Versioned weights for nearest-vessel selection, and the size scaling of its rate.
 
-    family_mismatch: float = 2.0
+    A class without fuel rows borrows the rate of the nearest class. Every class with fuel
+    rows is a candidate. A class of another family pays ``family_mismatch`` in the distance,
+    so it wins only when it is clearly closer in size and shape. Example: the two-barge
+    convoy BII-2b (5,601 t, 22.8 by 105 m) borrows from the coupled unit C3b (5,454 t,
+    22.8 by 105 m), not from the four-barge BII-4 (11,186 t).
+
+    The borrowed rate is multiplied by ``(capacity of the ship / capacity of the stand-in)
+    ** exponent``, where the exponent is ``capacity_scaling_exponent``. The default exponent
+    is 1: the rate follows the capacity ratio itself. An exponent of 0 switches the scaling
+    off.
+    """
+
+    family_mismatch: float = 1.0
     cemt_rank: float = 1.0
     log_capacity: float = 1.0
     beam: float = 0.5
     length: float = 0.5
     draught_loaded: float = 0.5
     draught_empty: float = 0.25
-    version: str = "v1"
+    capacity_scaling_exponent: float = 1.0
+    version: str = "v3"
 
     def __post_init__(self) -> None:
+        exponent = self.capacity_scaling_exponent
+        if not isfinite(exponent) or not 0 <= exponent <= 1:
+            raise ValidationError("capacity_scaling_exponent must be between 0 and 1")
         for name in (
             "family_mismatch",
             "cemt_rank",
@@ -227,7 +259,7 @@ class FuelProxyWeights:
 class ResolvedFuelRate:
     """Fuel rate plus a complete derivation record."""
 
-    fuel_rate_l_per_h: float
+    fuel_rate_l_per_km: float
     requested_vessel_rws_class: str
     selected_vessel_rws_class: str
     requested_waterway_cemt_class: str
@@ -247,10 +279,11 @@ class ResolvedFuelRate:
     proxy_distance: float | None = None
     proxy_distance_terms: tuple[tuple[str, float], ...] = ()
     proxy_weights_version: str | None = None
+    proxy_capacity_scale: float | None = None
     notes: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        _finite_non_negative("fuel_rate_l_per_h", self.fuel_rate_l_per_h)
+        _finite_non_negative("fuel_rate_l_per_km", self.fuel_rate_l_per_km)
         if self.raw_loading_ratio is not None and not isfinite(self.raw_loading_ratio):
             raise ValidationError("raw_loading_ratio must be finite when supplied")
         if not 0 <= self.applied_loading_ratio <= 1:
@@ -365,7 +398,7 @@ class TripCostBreakdown:
 
 @dataclass(frozen=True, slots=True)
 class TripObservation:
-    """One observed origin-destination voyage from a trip register such as IVS."""
+    """One observed origin-destination trip from a trip register such as IVS."""
 
     source_row_id: str
     origin_locode: str

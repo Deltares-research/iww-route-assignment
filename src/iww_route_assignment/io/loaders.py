@@ -25,10 +25,14 @@ _FUEL_COLUMNS = {
     "source_row_id",
     "vessel_rws_class",
     "waterway_cemt_class",
-    "diesel_light_l_per_h",
-    "diesel_medium_l_per_h",
-    "diesel_heavy_l_per_h",
+    "diesel_light_l_per_km",
+    "diesel_medium_l_per_km",
+    "diesel_heavy_l_per_km",
     "source_dataset",
+    "loading_light_ratio",
+    "loading_medium_ratio",
+    "loading_heavy_ratio",
+    "loading_source",
 }
 
 _VESSEL_COLUMNS = {
@@ -60,7 +64,12 @@ _COST_COLUMNS = {
 
 
 def load_fuel_observations_csv(path: str | Path) -> tuple[FuelConsumptionObservation, ...]:
-    """Load the normalised, cargo-independent and index-free fuel contract."""
+    """Load the normalised, cargo-independent and index-free fuel contract.
+
+    Each row states its fuel figures and the loading ratios they belong to:
+    ``loading_light_ratio``, ``loading_medium_ratio`` and ``loading_heavy_ratio``, with
+    ``loading_source`` naming where those ratios come from.
+    """
     table = _read_csv(path)
     _require_columns(table, _FUEL_COLUMNS, "fuel observations")
     obsolete = {"vessel_profile", "goods_type", "appearance"}.intersection(table.columns)
@@ -83,10 +92,16 @@ def load_fuel_observations_csv(path: str | Path) -> tuple[FuelConsumptionObserva
             source_row_id=_text(row, "source_row_id"),
             vessel_rws_class=_text(row, "vessel_rws_class"),
             waterway_cemt_class=_text(row, "waterway_cemt_class"),
-            diesel_light_l_per_h=_number(row, "diesel_light_l_per_h"),
-            diesel_medium_l_per_h=_number(row, "diesel_medium_l_per_h"),
-            diesel_heavy_l_per_h=_number(row, "diesel_heavy_l_per_h"),
+            diesel_light_l_per_km=_number(row, "diesel_light_l_per_km"),
+            diesel_medium_l_per_km=_number(row, "diesel_medium_l_per_km"),
+            diesel_heavy_l_per_km=_number(row, "diesel_heavy_l_per_km"),
             source_dataset=_text(row, "source_dataset"),
+            loading_anchors=LoadingAnchors(
+                light=_number(row, "loading_light_ratio"),
+                medium=_number(row, "loading_medium_ratio"),
+                heavy=_number(row, "loading_heavy_ratio"),
+            ),
+            loading_source=_text(row, "loading_source"),
         )
         for _, row in table.iterrows()
     )
@@ -163,7 +178,6 @@ def load_fuel_provider(
     vessel_reference_path: str | Path,
     *,
     policy: FuelResolutionPolicy = FuelResolutionPolicy.AUDITED_PROXY,
-    loading_anchors: LoadingAnchors | None = None,
     proxy_weights: FuelProxyWeights | None = None,
 ) -> TableFuelConsumptionProvider:
     """Build the standard table provider from validated external CSV adapters."""
@@ -171,7 +185,6 @@ def load_fuel_provider(
         load_fuel_observations_csv(fuel_path),
         load_vessel_references_csv(vessel_reference_path),
         policy=policy,
-        loading_anchors=loading_anchors or LoadingAnchors(),
         proxy_weights=proxy_weights or FuelProxyWeights(),
     )
 
