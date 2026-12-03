@@ -297,6 +297,8 @@ def run_assignment(
             run_metadata(
                 paths.input_files(),
                 config=config,
+                # Not a run option, but it sets every borrowed fuel rate, so it is recorded.
+                fuel_proxy_weights=getattr(inputs.cost_inputs.fuel_provider, "proxy_weights", None),
                 network_report=dict(inputs.network_report),
                 summary=dict(result.summary),
             ),

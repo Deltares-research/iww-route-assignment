@@ -23,6 +23,7 @@ from iww_route_assignment import (
     AssignmentPaths,
     AssignmentSettings,
     DuplicateTripRule,
+    FuelProxyWeights,
     FuelResolutionPolicy,
     IvsFormat,
     ValidationError,
@@ -233,6 +234,10 @@ def test_run_metadata_holds_settings_and_checksums_without_folders(
     assert block["summary"]["status_counts"] == {"cost_fail": 1, "success": 4, "vessel_fail": 1}
     assert block["network_report"]["rules"]["lock_passage_time_h"] == 0.5
     assert block["network_report"]["edges_with_locks"] == 1
+    # The stand-in weights set every borrowed fuel rate, so the run records them.
+    assert block["fuel_proxy_weights"]["capacity_scaling_exponent"] == 1.0
+    assert block["fuel_proxy_weights"]["version"] == FuelProxyWeights().version
+    assert "source_revision" in block
     assert tmp_path.name not in text and tmp_path.as_posix() not in text
 
 
