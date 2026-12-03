@@ -7,6 +7,7 @@ rounded loading ratio. One search from each origin node serves every trip from i
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -28,6 +29,14 @@ from .trips import VesselCatalogue
 
 CONFIDENCE_ORDER = (Confidence.HIGH, Confidence.MEDIUM, Confidence.LOW, Confidence.FALLBACK)
 PENALTY_COLUMNS = tuple(f"penalty_{kind.value}_h" for kind in PenaltyType)
+FUEL_AUDIT_COLUMNS = (
+    "fuel_requested_waterway_cemt_class",
+    "fuel_selected_vessel_rws_class",
+    "fuel_selected_waterway_cemt_class",
+    "fuel_source_row_ids",
+    "fuel_proxy_capacity_scale",
+)
+"""Where a fuel rate came from, so one sailed edge can be recomputed from the fuel table."""
 EDGE_COLUMNS = (
     "voyage_index",
     "seq",
@@ -46,6 +55,7 @@ EDGE_COLUMNS = (
     "fuel_rate_l_per_km",
     "fuel_method",
     "fuel_confidence",
+    *FUEL_AUDIT_COLUMNS,
 )
 
 TRIP_RESULT_COLUMNS = (
@@ -162,6 +172,33 @@ def _worst_confidence(fuels: tuple[ResolvedFuelRate, ...]) -> str:
     return worst.value if worst is not None else ""
 
 
+def _fuel_audit(fuels: tuple[ResolvedFuelRate, ...]) -> dict[str, npt.NDArray[Any]]:
+    """Fuel audit columns for the edges of one route.
+
+    The source rows are a JSON list, as in the supplied-route results. The capacity scale is
+    empty unless the rate was borrowed from another vessel class.
+    """
+    rows: dict[int, tuple[str, str, str, str, float]] = {}
+    for fuel in fuels:
+        if id(fuel) not in rows:
+            scale = fuel.proxy_capacity_scale
+            rows[id(fuel)] = (
+                fuel.requested_waterway_cemt_class,
+                fuel.selected_vessel_rws_class,
+                fuel.selected_waterway_cemt_class,
+                json.dumps(fuel.source_row_ids),
+                np.nan if scale is None else scale,
+            )
+    values = [rows[id(fuel)] for fuel in fuels]
+    return {
+        name: np.array(
+            [value[position] for value in values],
+            dtype=np.float64 if name == "fuel_proxy_capacity_scale" else object,
+        )
+        for position, name in enumerate(FUEL_AUDIT_COLUMNS)
+    }
+
+
 def _paths(predecessors: npt.NDArray[np.int32], origin: int, destination: int) -> list[int]:
     nodes = [destination]
     while nodes[-1] != origin:
@@ -217,6 +254,8 @@ def _record_edges(
     columns["fuel_confidence"].append(
         np.array([f.confidence.value for f in price.fuels], dtype=object)
     )
+    for name, values in _fuel_audit(price.fuels).items():
+        columns[name].append(values)
 
 
 def _record_penalties(

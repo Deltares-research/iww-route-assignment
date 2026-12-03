@@ -5,6 +5,7 @@ from __future__ import annotations
 import pandas as pd
 
 from ..exceptions import ValidationError
+from .router import FUEL_AUDIT_COLUMNS
 from .runner import AssignmentResult
 
 TRACE_COLUMNS = (
@@ -24,6 +25,7 @@ TRACE_COLUMNS = (
     "fuel_l",
     "fuel_method",
     "fuel_confidence",
+    *FUEL_AUDIT_COLUMNS,
     "distance_cost_eur",
     "time_cost_eur",
     "fuel_cost_eur",
@@ -39,7 +41,8 @@ def trace_trip(result: AssignmentResult, trip_id: str) -> pd.DataFrame:
     """Return the sailed sections of one trip in order, with running totals.
 
     Each row holds what is needed to recompute its cost on paper: distance, speed, lock time,
-    the fuel rate with its method, and the three cost parts that add up to the reported cost.
+    the fuel rate with its method and source rows, and the three cost parts that add up to
+    the reported cost.
     """
     edges = result.trip_edges[result.trip_edges["trip_id"] == trip_id]
     if edges.empty:
