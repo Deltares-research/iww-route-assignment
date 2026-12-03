@@ -9,7 +9,7 @@
 
 ## Status
 
-The project is pre-alpha. Version 0.2 provides cargo-independent fuel resolution, weekly and extended IVS adapters, directed supplied sequences and complete-trip costing. Version 0.3 adds an independent navigability evaluator for supplied arcs and routes. Version 0.4 adds traffic assignment: IVS trips are routed over the EuRIS network, the route search minimises the cost function, and physical limits enter route choice as penalties that are always reported. One call runs the whole chain, with check tables per step and an interactive map. Version 0.5 stores the loading ratio of each light, medium and heavy fuel figure in the fuel table, reads a ratio outside them at the nearest figure, and scales a borrowed fuel rate by the capacity ratio.
+The project is pre-alpha. It provides cargo-independent fuel resolution, weekly and extended IVS adapters, directed supplied sequences and complete-trip costing. An independent navigability evaluator checks supplied arcs and routes. Traffic assignment routes IVS trips over the EuRIS network: the route search minimises the cost function, and physical limits enter route choice as penalties that are always reported. One call runs the whole chain, with check tables per step and an interactive map. The fuel table stores the loading ratio of each light, medium and heavy figure. A ratio outside them reads the nearest figure, and a borrowed fuel rate is scaled by the capacity ratio.
 
 [Back to contents](#contents)
 
