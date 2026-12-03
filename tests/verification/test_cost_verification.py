@@ -33,7 +33,8 @@ def test_verification_case(case: VerificationCase) -> None:
             {
                 "quantity": name,
                 "expected": expected,
-                "actual": observed,
+                # A numpy scalar becomes a plain number, so the record can be written as JSON.
+                "actual": observed.item() if hasattr(observed, "item") else observed,
                 "absolute_deviation": deviation,
                 "passed": passed,
             }
