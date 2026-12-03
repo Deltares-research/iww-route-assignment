@@ -55,7 +55,7 @@ BIVAS and DTV both list vessel classes. Both describe the same RWS classes, such
 | --- | --- | --- | --- |
 | Classes | the RWS classes with cost rates | the same classes, plus a few without BIVAS cost rates, such as `BIIa-1` and `BIIL-1` | the BIVAS list. A class without cost rates cannot be priced |
 | Name | `Label`, `Description` | `RWS-class`, `Description (Dutch)`, `Description (English)` | the label, matched without regard to letter case |
-| Waterway class | `CEMTTypeID`, a link to `cemt_class` | `CEMT-class`, finer: `IVa`, `IVb`, `VIIa`, and a class for each push boat | DTV, with `IVa` and `IVb` read as `IV` and `VIIa` as `VIc` |
+| Waterway class | `CEMTTypeID`, a link to `cemt_class` | `CEMT-class`, finer: `IVa`, `IVb`, `VIIa`, and a class for each small push convoy | DTV, with `IVa` and `IVb` read as `IV` and `VIIa` as `VIc` |
 | Width | `Width_10%__m`, `Width_50%__m`, `Width_90%__m` | the same percentiles, and one class value `Beam [m]` | DTV `Beam [m]` |
 | Length | `Length_10%__m`, `Length_50%__m`, `Length_90%__m` | the same percentiles, and one class value `Length [m]` | DTV `Length [m]` |
 | Draught | empty only, `EmptyDepth__m` | `Draught loaded [m]`, `Draught average [m]`, `Draught empty [m]` | DTV loaded and empty |
@@ -65,7 +65,7 @@ BIVAS and DTV both list vessel classes. Both describe the same RWS classes, such
 
 So the class list comes from BIVAS and the sizes from DTV. The dimension check needs a loaded draught, a height and one beam and length per class, and only DTV holds them. BIVAS decides which classes the model knows, because each needs a cost-rate row.
 
-`extract_parameter_tables` compares the two on every build with `compare_ship_type_sources` and writes `ship_type_comparison.csv`. Per class it shows where the class occurs, the waterway class in each source and whether they agree after folding, which shared values differ, and the DTV class beam and length beside the BIVAS medians. `build_report.json` lists the classes found in one source only and every difference. For example, BIVAS gives the push boats `BO1` to `BO4` waterway class `0`, where DTV gives `I`, `II`, `-` and `III`.
+`extract_parameter_tables` compares the two on every build with `compare_ship_type_sources` and writes `ship_type_comparison.csv`. Per class it shows where the class occurs, the waterway class in each source and whether they agree after folding, which shared values differ, and the DTV class beam and length beside the BIVAS medians. `build_report.json` lists the classes found in one source only and every difference. For example, BIVAS gives the small push convoys `BO1` to `BO4` waterway class `0`, where DTV gives `I`, `II`, `-` and `III`.
 
 [Back to contents](#contents)
 
@@ -200,7 +200,7 @@ Read by `io.load_euris_inputs`. The full attribute tables are in [EuRIS inputs](
 | `vessel_references.csv` | `build_shared_inputs` | `rws_to_cemt.csv` |
 | `navigability_vessels.csv` | `build_shared_inputs` | `rws_to_cemt.csv` |
 | `build_report.json` | both | input checksums, rules, row counts, dropped classes. From the extraction also `ship_types_only_in_dtv`, `ship_types_only_in_bivas`, `cemt_class_differences` and `ship_type_value_differences` |
-| `run_metadata.json` | `run_assignment` | configuration, input checksums, network report, summary |
+| `run_metadata.json` | `run_assignment` | configuration, input checksums, source commit, fuel stand-in weights, network report, summary |
 
 Reports hold file names and SHA-256 checksums. They hold no folder paths.
 

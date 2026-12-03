@@ -92,7 +92,7 @@ The resolution ladder, in order, stopping at the first step that succeeds:
 | 1 | Exact vessel class and waterway class. | `observed` or `loading_interpolated` | `high` |
 | 2 | Observed waterway classes both below and above the request, interpolated on CEMT rank. | `waterway_interpolated` | `medium` |
 | 3 | Nearest observed waterway class when the request lies outside the observed range. | `waterway_proxy` | `low` |
-| 4 | Nearest vessel class in the same family, then any family, by weighted attribute distance. The borrowed rate is scaled by the capacity ratio. | `vessel_proxy` | `low` |
+| 4 | Nearest vessel class with fuel rows, by weighted attribute distance. A different family adds `family_mismatch` to the distance. The borrowed rate is scaled by the capacity ratio. | `vessel_proxy` | `low` |
 | 5 | Explicit compatibility provider, only through `FallbackFuelConsumptionProvider`. | `stream_fallback` | `fallback` |
 
 Choose `strict` when you must prove that every cost figure rests on a real observation, for example a reference or acceptance run. Choose `audited_proxy` for exploratory and full-network runs, and then control quality with `run.max_low_or_fallback_share` rather than by turning proxies off.
@@ -191,20 +191,20 @@ Interpolation is linear in rank, not in a physical dimension. This is a modellin
 
 RWS vessel classes are open text, not a closed enumeration, because the supported set is defined by your `fuel_observations.csv` and `vessel_references.csv`. They are normalised before comparison: surrounding whitespace is removed, `M` followed by digits is upper-cased, and the final length or beam letter of a convoy label is lower-cased, so `BII-2B` and `BII-2b` (or `C3L` and `C3l`) are the same class. Only letter case is canonicalised: different codes such as `B04` and `BO4` remain different and need a verified crosswalk. The confirmed IVS crosswalk `io.IVS_SK_CODE_CROSSWALK` maps `B01`, `B02` and `B04` to `BO1`, `BO2` and `BO4`. The assignment applies it through `VesselCatalogue(class_aliases=...)`.
 
-`vessel_family` derives a coarse family from the first letter, used only to prefer a same-family proxy in step 4.
+`vessel_family` derives a coarse family from the first letter. In step 4 a candidate of another family pays `family_mismatch` in the distance. Every class with fuel rows competes.
 
 | Family | Derived from | Meaning |
 | --- | --- | --- |
 | `motor_vessel` | Class starting with `M` | Self-propelled motor vessel. |
 | `push_convoy` | Class starting with `B` | Pushed barge convoy. |
 | `coupled_convoy` | Class starting with `C` | Coupled convoy. |
-| `other` | Anything else | No family preference applied. |
+| `other` | Anything else | Classes outside `M`, `B` and `C`, together one family. |
 
-Proxy distance is the weighted sum of the terms below, from `FuelProxyWeights`. The default weights are version `v2` and are an initial, versioned assumption rather than a calibrated result. The version is written to every proxied result row. A borrowed rate is sized to the ship: it is multiplied by (capacity of the ship / capacity of the stand-in) to the power `capacity_scaling_exponent`. The default is 1, the capacity ratio itself. 0 switches the sizing off. Example: the M7 of 2,026 t borrows 5.83 l/km from the M6 of 1,497 t. 2,026 / 1,497 = 1.353, so the M7 gets 7.89 l/km. The factor is written to `fuel_proxy_capacity_scale`.
+Proxy distance is the weighted sum of the terms below, from `FuelProxyWeights`. The default weights are version `v3` and are an initial, versioned assumption rather than a calibrated result. The version is written to every proxied result row. A borrowed rate is sized to the ship: it is multiplied by (capacity of the ship / capacity of the stand-in) to the power `capacity_scaling_exponent`. The default is 1, the capacity ratio itself. 0 switches the sizing off. Example: the M7 of 2,026 t borrows 5.83 l/km from the M6 of 1,497 t. 2,026 / 1,497 = 1.353, so the M7 gets 7.89 l/km. The factor is written to `fuel_proxy_capacity_scale`.
 
 | Term | Default weight | Normalisation |
 | --- | --- | --- |
-| `family_mismatch` | 2.0 | 1 when families differ, otherwise 0. |
+| `family_mismatch` | 1.0 | 1 when families differ, otherwise 0. |
 | `cemt_rank` | 1.0 | Rank difference divided by the rank range. |
 | `log_capacity` | 1.0 | Absolute log ratio of capacity. |
 | `beam` | 0.5 | Relative difference to the target. |
@@ -334,6 +334,14 @@ Other assignment options, with defaults:
 | `EurisLimitRules.fairway_length` | `False` | Adds the fairway length limit. |
 | `departure_column` | `Eerste_Tijdstip` | Column with the start time of a trip. Kept as `departure_time` and used by the period filter. `None` skips it. |
 | `VesselCatalogue.class_aliases` | empty | Explicit source label to vessel class mapping. Use `io.IVS_SK_CODE_CROSSWALK` for IVS. |
+
+`io.audit_assignment_outputs` options, with defaults:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `structures` | `None` | The structures folder the run read. Leave out for a run without one. |
+| `route_sample` | `None` | Number of routed trips for the independent shortest-path search. `None` searches every routed trip. Every other check always covers every row. |
+| `seed` | `0` | Seed of that sample. |
 
 `AssignmentConfig` options for `io.run_assignment`, with defaults:
 

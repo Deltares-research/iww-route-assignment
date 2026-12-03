@@ -410,6 +410,94 @@ A class with a missing value gets no vessel reference, so its trips are not rout
 
 The loading ratio of a trip does not use the DTV capacity. It uses the trip's own `Laadvermogen` from IVS.
 
+### How the dimensions choose a stand-in
+
+Only 12 classes have fuel figures. A class without them borrows the figures of the class that is most alike, its stand-in, and the borrowed rate is multiplied by the capacity ratio. "Most alike" is a distance over the DTV values above. Every class with fuel figures is a candidate, and the smallest distance wins. The weights are chosen values, see [Values chosen in the model](#values-chosen-in-the-model).
+
+| Term | Weight | How the difference is measured |
+| --- | ---: | --- |
+| Family | 1 | 1 if the family differs (motor vessel `M`, push convoy `B`, coupled convoy `C`), otherwise 0 |
+| Waterway class | 1 | class steps apart, divided by 10 |
+| Capacity | 1 | the absolute natural log of candidate capacity ÷ ship capacity |
+| Beam | 0.5 | absolute difference ÷ ship beam |
+| Length | 0.5 | absolute difference ÷ ship length |
+| Draught loaded | 0.5 | absolute difference ÷ ship draught loaded |
+| Draught empty | 0.25 | absolute difference ÷ ship draught empty |
+
+A different family costs 1. On the capacity term, 1 is the same as a capacity 2.7 times larger or smaller. So a class of another family wins only when it is much closer in size and shape than every class of the same family.
+
+**Example: BII-2b, two barges side by side, pushed.** The same family offers only the four-barge BII-4, twice as long and twice the capacity. The coupled unit C3b has the same footprint in the water.
+
+| | BII-2b, needs a rate | C3b | BII-4 |
+| --- | --- | --- | --- |
+| What it is | two barges side by side, pushed | motor ship with a barge beside it | four barges, pushed |
+| Capacity | 5,601 t | 5,454 t | 11,186 t |
+| Beam | 22.8 m | 22.8 m | 22.8 m |
+| Length | 105 m | 105 m | 193 m |
+| Draught loaded | 4.0 m | 3.5 m | 4.0 m |
+| Draught empty | 2.20 m | 1.50 m | 1.80 m |
+| Waterway class | VIa | VIa | VIb |
+| Family term | | 1.000 | 0 |
+| Waterway class term | | 0 | 0.100 |
+| Capacity term | | 0.027 | 0.692 |
+| Beam term | | 0 | 0 |
+| Length term | | 0 | 0.419 |
+| Draught loaded term | | 0.062 | 0 |
+| Draught empty term | | 0.080 | 0.045 |
+| **Distance** | | **1.169**, chosen | 1.256 |
+| Sizing factor | | 5,601 ÷ 5,454 = 1.03 | 5,601 ÷ 11,186 = 0.50 |
+
+**Example: BII-2l, two barges in line, pushed.** The same family offers the one-barge BII-1, half as long with 40 % of the capacity. The coupled unit C3l has nearly the same length and the same beam.
+
+| | BII-2l, needs a rate | C3l | BII-1 |
+| --- | --- | --- | --- |
+| What it is | two barges in line, pushed | motor ship with a barge in front | one barge, pushed |
+| Capacity | 5,495 t | 5,236 t | 2,227 t |
+| Beam | 11.4 m | 11.4 m | 11.4 m |
+| Length | 185 m | 180 m | 92 m |
+| Draught loaded | 4.0 m | 3.5 m | 3.5 m |
+| Draught empty | 2.16 m | 1.50 m | 2.10 m |
+| Waterway class | Vb | Vb | Va |
+| **Distance** | | **1.201**, chosen | 1.324 |
+| Sizing factor | | 5,495 ÷ 5,236 = 1.05 | 5,495 ÷ 2,227 = 2.47 |
+
+The C3l wins on capacity (0.048 against 0.903) and length (0.014 against 0.251). It loses 1 on family. The margin is small: with a family weight of 1.5 or more the BII-1 would win again.
+
+### Which class borrows from which, and why
+
+Seventeen classes have no fuel figures. The table gives the stand-in of each, every term of its distance, the class that came second, and the sizing factor. Draughts is the sum of the loaded and the empty draught term. Distance is the sum of the six terms before it. Trips and litres per km are from the full 2026 run.
+
+| Class | Stand-in | Family | Waterway class | Capacity | Beam | Length | Draughts | Distance | Second, distance | Sizing factor, capacity ÷ capacity | Trips | l/km in the run | Why this class |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | ---: | ---: | --- |
+| M4 | M3 | 0 | 0.0 | 0.178 | 0.061 | 0.021 | 0.060 | 0.320 | M6 0.752 | 951 ÷ 796 = 1.19 | 10,904 | 4.3 | same waterway class, capacity 19 % apart |
+| M5 | M6 | 0 | 0.1 | 0.246 | 0.079 | 0.000 | 0.037 | 0.462 | M3 0.595 | 1,171 ÷ 1,497 = 0.78 | 12,975 | 5.5 | same length, capacity 28 % apart. The M3 is further in capacity and length |
+| M7 | M6 | 0 | 0.0 | 0.303 | 0.000 | 0.095 | 0.017 | 0.415 | M8 0.632 | 2,026 ÷ 1,497 = 1.35 | 5,166 | 9.5 | same beam and waterway class. The M8 is wider, deeper and one class up |
+| M10 | M9 | 0 | 0.2 | 0.008 | 0.081 | 0.114 | 0.094 | 0.496 | M12 0.644 | 3,932 ÷ 3,900 = 1.01 | 6,026 | 12.8 | almost the same capacity. Beam and length differ a little |
+| M11 | M12 | 0 | 0.0 | 0.129 | 0.099 | 0.135 | 0.000 | 0.363 | M9 0.812 | 5,186 ÷ 5,900 = 0.88 | 4,378 | 15.6 | same waterway class and draught, capacity 14 % apart |
+| BO1 | M1 | 1 | 0.0 | 1.300 | 0.010 | 0.145 | 0.241 | 2.696 | M2 3.255 | 100 ÷ 367 = 0.27 | 183 | 0.4 | same waterway class, nearly the same beam. Every push convoy with rows holds over 20 times as much |
+| BO2 | M2 | 1 | 0.0 | 0.318 | 0.007 | 0.049 | 0.098 | 1.473 | M1 1.652 | 420 ÷ 577 = 0.73 | 173 | 2.1 | same waterway class and loaded draught, nearly the same beam, capacity 37 % apart |
+| BO4 | BII-1 | 0 | 0.2 | 0.856 | 0.195 | 0.041 | 0.161 | 1.453 | M3 1.465 | 946 ÷ 2,227 = 0.42 | 642 | 5.4 | nearest push convoy. The M3 pays the family term and comes second by 0.012 |
+| BI | BII-1 | 0 | 0.1 | 0.410 | 0.100 | 0.011 | 0.088 | 0.709 | M6 1.182 | 1,478 ÷ 2,227 = 0.66 | 2,120 | 8.2 | nearest push convoy, one waterway class apart, capacity 51 % apart |
+| BII-2l | C3l | 1 | 0.0 | 0.048 | 0.000 | 0.014 | 0.139 | 1.201 | BII-1 1.324 | 5,495 ÷ 5,236 = 1.05 | 739 | 15.3 | same beam and waterway class, length and capacity 3 and 5 % apart. The BII-1 is half as long |
+| BII-2b | C3b | 1 | 0.0 | 0.027 | 0.000 | 0.000 | 0.142 | 1.169 | BII-4 1.256 | 5,601 ÷ 5,454 = 1.03 | 1,730 | 21.4 | same beam, length and waterway class, capacity 3 % apart. The BII-4 is twice as long |
+| BII-6l | BII-6b | 0 | 0.0 | 0.016 | 0.250 | 0.139 | 0.014 | 0.419 | BII-4 0.647 | 16,757 ÷ 16,493 = 1.02 | 650 | 47.1 | almost the same capacity and the same draught. Beam and length differ |
+| C1l | M3 | 1 | 0.2 | 0.045 | 0.213 | 0.062 | 0.020 | 1.540 | M2 1.707 | 761 ÷ 796 = 0.96 | 30 | 3.3 | nearly the same capacity. The coupled classes with rows hold seven times as much |
+| C1b | M2 | 1 | 0.1 | 0.249 | 0.173 | 0.214 | 0.020 | 1.756 | M3 1.846 | 740 ÷ 577 = 1.28 | 13 | 4.4 | one waterway class apart and nearest in length. The coupled classes with rows hold seven times as much |
+| C2l | M6 | 1 | 0.0 | 0.188 | 0.000 | 0.264 | 0.017 | 1.468 | C3l 1.510 | 1,806 ÷ 1,497 = 1.21 | 466 | 9.7 | same beam and waterway class, capacity 21 % apart. The C3l holds three times as much |
+| C2b | C3b | 0 | 0.0 | 0.881 | 0.116 | 0.010 | 0.146 | 1.153 | C3l 1.652 | 2,260 ÷ 5,454 = 0.41 | 36 | 8.6 | same waterway class and nearly the same length. Capacity differs most |
+| C4 | C3b | 0 | 0.1 | 0.401 | 0.000 | 0.216 | 0.000 | 0.717 | C3l 0.905 | 8,145 ÷ 5,454 = 1.49 | 1,603 | 28.7 | same beam and draught, one waterway class apart, capacity 49 % apart |
+
+How to read it:
+
+- **Ten classes stay in their own family.** Their family term is 0.
+- **Seven classes go to another family.** Their family term is 1, and the stand-in still ends closest. For BO1, BO2, C1l, C1b and C2l the own family has rows only for classes three to twenty times their capacity. For BII-2l and BII-2b a coupled unit has the same footprint.
+- **Four choices are close.** BO4 (0.012 ahead of the M3), C2l (0.042 ahead of the C3l), BII-2b (0.087 ahead of the BII-4) and BII-2l (0.123 ahead of the BII-1). A different family weight would change them. With 1.5 or more, BII-2l, BII-2b and C2l return to their own family. With 0.5, BO4 and BI go to a motor ship.
+- **BO1 stays doubtful.** Its capacity of 100 t is small for a convoy of 55 by 5.2 m, so the factor 0.27 gives 0.4 l/km, where the M1 itself burns 1.7. It makes 183 trips.
+
+To trace one row: take the two classes from the table of dimensions above, work out each term with the weights, and add them. The result column `fuel_proxy_distance_terms` holds the same terms for every trip section that borrowed a rate.
+
+A pushed convoy may burn somewhat more than a coupled unit of the same size, because the push boat is a separate hull. No source gives a figure for a two-barge convoy, so this cannot be checked. The rates of BII-2l and BII-2b may be a little low.
+
 [Back to contents](#contents)
 
 ## Network and limits from EuRIS
@@ -434,8 +522,8 @@ These are not taken from a source. Each run records the ones it uses in `run_met
 | Draught and air draught penalty | 0 h, reported only | defaults of `NavigabilityPenalties` |
 | CEMT preference and sea penalty | 1,000 h and 100,000 h | defaults of `RoutePreferences` |
 | Rounding of the load for the route search | steps of 0.05 | run script, `AssignmentSettings` |
-| Stand-in weights, version `v2` | family 2, CEMT class 1, capacity 1, beam 0.5, length 0.5, loaded draught 0.5, empty draught 0.25 | defaults of `FuelProxyWeights` |
-| Size scaling of a borrowed fuel rate | capacity of the ship ÷ capacity of the stand-in | `FuelProxyWeights.capacity_scaling_exponent`, default 1. Leave-one-out test: mean error 46 % without scaling, 26 % with it |
+| Stand-in weights, version `v3` | family 1, CEMT class 1, capacity 1, beam 0.5, length 0.5, loaded draught 0.5, empty draught 0.25. Every class with fuel figures competes, see [How the dimensions choose a stand-in](#how-the-dimensions-choose-a-stand-in) | defaults of `FuelProxyWeights` |
+| Size scaling of a borrowed fuel rate | capacity of the ship ÷ capacity of the stand-in | `FuelProxyWeights.capacity_scaling_exponent`, default 1. Leave-one-out test: mean error 38 % without scaling, 22 % with it |
 | Decimals of a derived loading position | 2 | `DERIVED_POSITION_DIGITS` |
 | IVS vessel labels | `B01`, `B02`, `B04` read as `BO1`, `BO2`, `BO4` | `IVS_SK_CODE_CROSSWALK` |
 

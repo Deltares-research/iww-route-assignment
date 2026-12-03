@@ -87,13 +87,12 @@ Example, the M8 on class Va with 6.33, 8.08 and 8.50 l/km at 0.40, 0.65 and 0.80
 
 The fuel key is the vessel class and the waterway class. There is no goods column. When a source has a general and a container table, one is selected before costing and the rows are never merged. See [Data lineage](data-lineage.md#fuel) for the source and the conversion from megajoules per km.
 
-The audited policy uses:
+The audited policy tries, in order:
 
 1. Exact vessel and waterway.
 2. Bounded waterway interpolation.
 3. Nearest observed waterway boundary.
-4. Nearest same-family vessel.
-5. Nearest cross-family vessel if needed.
+4. Nearest vessel class with fuel rows, by a weighted distance over family, waterway class, capacity, beam, length and draughts. A different family adds 1 to the distance, so it wins only when it is much closer in size. The borrowed rate is multiplied by the capacity ratio.
 
 The `strict` policy allows steps 1 and 2 only and raises `FuelCoverageError` otherwise. Every option, the method and confidence label it produces, and the proxy weights are tabulated in [Enumerations](enumerations.md#fuel-resolution-policy). Select the policy with `AssignmentConfig.fuel_policy`, or the `policy` argument of `load_fuel_provider`.
 
@@ -125,8 +124,8 @@ Both metrics report the full cost of the chosen route. A trip whose cost inputs 
 - The loading positions of the bulk classes are printed in STREAM Table 71. Those of the classes from the container table (M3, BII-1, M9, C3l, M12) are an estimate made here from STREAM Tables 53, 75 and 76, rounded to 2 decimals.
 - Each STREAM figure averages loaded and empty kilometres. The model reads it as the figure of a loaded trip at the loaded-trip load factor.
 - STREAM has no figure for empty sailing alone. Empty trips read the light column.
-- Proxy-distance weights are initial, versioned assumptions, now version `v2`.
-- A borrowed rate is multiplied by the capacity ratio: capacity of the ship divided by capacity of the stand-in. This is the most straightforward rule: a ship that holds twice as much is taken to burn twice as much per km. In a leave-one-out test over the twelve classes with fuel rows it lowers the mean error of a borrowed rate from 46 % to 26 % and the largest from 138 % to 53 %. The classes M2 and M3 get worse, from 8 and 13 % to 27 and 45 %. The power of the ratio is `FuelProxyWeights.capacity_scaling_exponent`, default 1.
+- Proxy-distance weights are initial, versioned assumptions, now version `v3`. A class of another family may stand in when it is much closer in size. The two-barge convoys BII-2l and BII-2b borrow from the coupled units C3l and C3b, not from the one-barge BII-1 and the four-barge BII-4. See [Reference values and data](reference-values-and-data.md#how-the-dimensions-choose-a-stand-in).
+- A borrowed rate is multiplied by the capacity ratio: capacity of the ship divided by capacity of the stand-in. This is the most straightforward rule: a ship that holds twice as much is taken to burn twice as much per km. In a leave-one-out test over the twelve classes with fuel rows it lowers the mean error of a borrowed rate from 38 % to 22 % and the largest from 84 % to 47 %. The classes M3 and BII-1 get worse, from 16 and 28 % to 27 and 41 %. The power of the ratio is `FuelProxyWeights.capacity_scaling_exponent`, default 1.
 - A nearest waterway boundary is low confidence.
 - The STREAM compatibility path is optional and must label placeholders.
 - The fuel source gives diesel in megajoules per km, STREAM Freight Transport 2020 Tables 54 and 55. The redistribution rights still need confirmation.
