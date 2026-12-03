@@ -121,6 +121,11 @@ class TableFuelConsumptionProvider:
         if len(self._references) != len(references):
             raise ValidationError("vessel_references contains duplicate vessel_rws_class values")
 
+    @property
+    def proxy_weights(self) -> FuelProxyWeights:
+        """The stand-in weights and size-scaling exponent in use, for the run record."""
+        return self._proxy_weights
+
     def resolve(
         self,
         vessel_rws_class: str,
@@ -385,14 +390,11 @@ class TableFuelConsumptionProvider:
                 "fuel observations with vessel reference attributes"
             )
 
-        same_family = [
-            vessel
-            for vessel in available_classes
-            if self._references[vessel].family == target.family
-        ]
-        candidates = same_family or available_classes
+        # Every class with fuel rows is a candidate. A different family adds the
+        # family_mismatch weight to the distance, so a class of another family wins
+        # only when it is clearly closer in size and shape.
         ranked: list[tuple[float, str, tuple[tuple[str, float], ...]]] = []
-        for vessel in candidates:
+        for vessel in available_classes:
             candidate = self._references[vessel]
             terms = self._vessel_distance_terms(target, candidate)
             ranked.append((sum(value for _, value in terms), vessel, terms))

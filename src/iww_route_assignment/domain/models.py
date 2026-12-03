@@ -203,15 +203,19 @@ class VesselReference:
 class FuelProxyWeights:
     """Versioned weights for nearest-vessel selection, and the size scaling of its rate.
 
-    A class without fuel rows borrows the rate of the nearest class. The borrowed rate is
-    multiplied by ``(capacity of the ship / capacity of the stand-in) ** exponent``, where the
-    exponent is ``capacity_scaling_exponent``.
-    The default exponent is 1: the rate follows the capacity ratio itself. In a leave-one-out
-    test over the twelve classes with fuel rows this lowers the mean error of a borrowed rate
-    from 46 % to 26 %. An exponent of 0 switches the scaling off.
+    A class without fuel rows borrows the rate of the nearest class. Every class with fuel
+    rows is a candidate. A class of another family pays ``family_mismatch`` in the distance,
+    so it wins only when it is clearly closer in size and shape. Example: the two-barge
+    convoy BII-2b (5,601 t, 22.8 by 105 m) borrows from the coupled unit C3b (5,454 t,
+    22.8 by 105 m), not from the four-barge BII-4 (11,186 t).
+
+    The borrowed rate is multiplied by ``(capacity of the ship / capacity of the stand-in)
+    ** exponent``, where the exponent is ``capacity_scaling_exponent``. The default exponent
+    is 1: the rate follows the capacity ratio itself. An exponent of 0 switches the scaling
+    off.
     """
 
-    family_mismatch: float = 2.0
+    family_mismatch: float = 1.0
     cemt_rank: float = 1.0
     log_capacity: float = 1.0
     beam: float = 0.5
@@ -219,7 +223,7 @@ class FuelProxyWeights:
     draught_loaded: float = 0.5
     draught_empty: float = 0.25
     capacity_scaling_exponent: float = 1.0
-    version: str = "v2"
+    version: str = "v3"
 
     def __post_init__(self) -> None:
         exponent = self.capacity_scaling_exponent

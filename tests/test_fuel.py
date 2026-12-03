@@ -88,7 +88,48 @@ def test_nearest_vessel_proxy_exposes_distance_terms() -> None:
     assert result.method is FuelResolutionMethod.VESSEL_PROXY
     assert result.proxy_distance is not None
     assert dict(result.proxy_distance_terms)["log_capacity"] > 0
-    assert result.proxy_weights_version == "v2"
+    assert result.proxy_weights_version == "v3"
+
+
+def _family_case() -> tuple[TableFuelConsumptionProvider, TableFuelConsumptionProvider]:
+    anchors = LoadingAnchors(0.4, 0.65, 0.8)
+
+    def row(vessel: str, light: float) -> FuelConsumptionObservation:
+        return FuelConsumptionObservation(
+            f"t:{vessel}", vessel, "VIb", light, light, light, "synthetic", anchors, "synthetic"
+        )
+
+    observations = (row("BII-4", 30.0), row("C3b", 20.0))
+    references = (
+        VesselReference("BII-2b", "VIa", 5601.0, 22.8, 105.0, 4.0, 2.2),
+        VesselReference("BII-4", "VIb", 11186.0, 22.8, 193.0, 4.0, 1.8),
+        VesselReference("C3b", "VIa", 5454.0, 22.8, 105.0, 3.5, 1.5),
+    )
+    return (
+        TableFuelConsumptionProvider(observations, references),
+        TableFuelConsumptionProvider(
+            observations, references, proxy_weights=FuelProxyWeights(family_mismatch=3.0)
+        ),
+    )
+
+
+def test_a_closer_class_of_another_family_is_chosen() -> None:
+    # Distance from BII-2b, weights 1, 1, 1, 0.5, 0.5, 0.5, 0.25, rank range 10:
+    #   BII-4 (same family): 0 + 1/10 + ln(11186/5601) + 0 + 0.5*88/105 + 0 + 0.25*0.4/2.2
+    #                        = 0.1 + 0.69172 + 0.41905 + 0.04545 = 1.25622
+    #   C3b (other family):  1 + 0 + ln(5601/5454) + 0 + 0 + 0.5*0.5/4.0 + 0.25*0.7/2.2
+    #                        = 1 + 0.02660 + 0.0625 + 0.07955 = 1.16864
+    # C3b is closer. Its 20 l/km is sized by 5601 / 5454 = 1.026953: 20.53906 l/km.
+    default, strict_family = _family_case()
+    result = default.resolve("BII-2b", "VIb", loading_ratio=0.5)
+    assert result.selected_vessel_rws_class == "C3b"
+    assert result.proxy_distance == pytest.approx(1.16864, abs=1e-5)
+    assert dict(result.proxy_distance_terms)["family_mismatch"] == 1.0
+    assert result.fuel_rate_l_per_km == pytest.approx(20.53906, abs=1e-5)
+    # With a family weight of 3 the same-family BII-4 wins: 30 x 5601 / 11186 = 15.02145.
+    other = strict_family.resolve("BII-2b", "VIb", loading_ratio=0.5)
+    assert other.selected_vessel_rws_class == "BII-4"
+    assert other.fuel_rate_l_per_km == pytest.approx(15.02145, abs=1e-5)
 
 
 def test_proxy_selection_is_independent_of_input_row_order() -> None:
