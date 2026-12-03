@@ -173,6 +173,7 @@ A vessel reference describes a class as a whole. A vessel state describes that c
 | A new trip register, a new EuRIS export or new settings | `run_assignment(paths, config, output_dir)` | the run outputs and the map |
 | A quick look at a large register | `AssignmentConfig(sample_size=1000)`, or `period_start` and `period_end` | the same outputs for fewer trips |
 | A check of every step on a small case | `module_check_tables(run, cost_rates)` and `largest_hand_difference_eur(tables)` | one table per step |
+| A recomputation of every output column from the input files | `audit_assignment_outputs(...)` | one row per check |
 | A formula change | `pytest tests/verification`, see [Verification](verification.md) | the verification report |
 
 A new EuRIS export needs no preparation step, because the run reads the graph and structure files directly. Check the network report in `run_metadata.json` after the run.
@@ -300,6 +301,40 @@ print(trace_trip(run.result, run.result.trips["trip_id"].iloc[0]))
 
 `trace_trip` gives one trip section by section: distance, speed, locks, time, each cost part, fuel with its method, and each penalty.
 
+These tables recompute the cost arithmetic only. They take the fuel rate, speed, lock time and route of each section from the run itself, so they cannot show a wrong fuel rate, penalty or route.
+
+### The independent audit
+
+`io.audit_assignment_outputs` recomputes every output column of a written run from its input files. It reads the trip register, the graph, the structures, the reference tables and the output folder. The settings come from `run_metadata.json` of the run.
+
+```python
+from iww_route_assignment.io import audit_assignment_outputs, audit_failures
+
+checks = audit_assignment_outputs(
+    trips_path, graph_path, reference_dir, output_dir, structures_dir, route_sample=2000
+)
+assert audit_failures(checks).empty
+```
+
+The audit shares no code with the cost, fuel, navigability and assignment modules. It restates each rule in plain pandas and uses another shortest-path implementation. A test checks that it imports none of them.
+
+| Checks | What is recomputed | From |
+| --- | --- | --- |
+| `A` | column names and order, allowed values, filled and empty columns | the documented lists |
+| `B` | every trip column, the rejected rows, the repeated ids, snapping, the status and its reason | the trip register and the graph |
+| `C` | every sailed-section column: section attributes, the seven penalties, fuel rate with its method and source rows, time and the cost parts | the graph, the structures and the reference tables |
+| `E` | every trip result: sums of its sections, fixed cost, totals, `route_weight` | the sections and the cost-rate row |
+| `G` | the route is connected from origin to destination, and no route is cheaper | an independent shortest-path search |
+| `H` | sums per section, the map layers, the run totals | the sailed-section rows |
+
+The result has one row per check: `check_id`, `table`, `column`, `rule`, `rows_tested`, `rows_failed`, `largest_deviation`, `worst_example` and `passed`. Numbers must agree within 1e-9, which allows for the order of additions and nothing else.
+
+Every check runs on every row. The shortest-path search is the slow one. `route_sample` limits it to that many routed trips, drawn with `seed`. `None` searches every routed trip.
+
+`io.explain_trip(trips_path, graph_path, reference_dir, output_dir, trip_id, structures_dir)` returns the numbers behind one trip for a calculation on paper: the source row, the cost-rate row, and per section the fuel rows read, the limits not met and each expected value beside the output value.
+
+A passed audit shows that the outputs follow from the inputs by the documented rules. It does not show that the rules or the input data are right.
+
 [Back to contents](#contents)
 
 ## The interactive map
@@ -328,6 +363,7 @@ The file holds the data. Viewing needs an internet connection for the map librar
 | Ship-type sources | `read_dtv_vessel_table`, `compare_ship_type_sources` | `io.reference_build` |
 | Checksums and reports | `sha256_file`, `run_metadata`, `write_json` | `io.provenance` |
 | Check tables | `module_check_tables`, `largest_hand_difference_eur` | `io.checks` |
+| Independent audit | `audit_assignment_outputs`, `audit_failures`, `explain_trip` | `io.output_audit` |
 | One trip | `trace_trip` | `assignment.trace` |
 | Map | `write_assignment_map`, `assignment_map_data` | `io.viewer` |
 

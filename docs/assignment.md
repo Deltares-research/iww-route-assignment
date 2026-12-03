@@ -138,20 +138,118 @@ Output names keep the older word voyage: `voyages.parquet` has one row per trip,
 | --- | --- | --- |
 | `voyages.parquet` | trip | `trip_id`, `departure_time`, `status`, `detail`, `vessel_rws_class`, `appearance`, `loading_ratio`, `routing_loading_ratio`, `n_edges`, `distance_km`, `lock_passages`, `reported_time_h`, `choice_time_h`, `fuel_l`, `distance_cost_eur`, `time_cost_eur`, `fuel_cost_eur`, `fixed_cost_eur`, `reported_total_cost_eur`, `choice_total_cost_eur`, `total_cost_eur`, `penalty_total_h`, `penalised_section_count`, `fuel_lowest_confidence` |
 | `trip_rejections.csv` | source row that is not a valid trip | `source_row_id`, `reason`, `detail` |
-| `voyage_edges.parquet` | sailed edge | `trip_id`, `seq`, `arc_id`, `from_node`, `to_node`, `distance_km`, `speed_km_per_h`, `lock_count`, `lock_time_h`, `penalty_<type>_h`, `reported_time_h`, `distance_cost_eur`, `time_cost_eur`, `fuel_cost_eur`, `reported_cost_eur`, `choice_cost_eur`, `fuel_l`, `fuel_rate_l_per_km`, `fuel_method`, `fuel_confidence` |
+| `voyage_edges.parquet` | sailed edge | `trip_id`, `seq`, `arc_id`, `from_node`, `to_node`, `distance_km`, `speed_km_per_h`, `lock_count`, `lock_time_h`, `penalty_<type>_h`, `reported_time_h`, `distance_cost_eur`, `time_cost_eur`, `fuel_cost_eur`, `reported_cost_eur`, `choice_cost_eur`, `fuel_l`, `fuel_rate_l_per_km`, `fuel_method`, `fuel_confidence`, the fuel source columns |
 | `intensity.geoparquet` | used edge | trips, empty trips, cargo, time, the three cost parts, cost, fuel and penalty sums |
 | `assignment.gpkg` | layers `intensity` and `penalised_edges` | penalised edges list the structure, limit, penalty, trips and vessel classes |
 | `summary.json` | run | status counts, missing classes and rates, network size and parts, settings |
-| `run_metadata.json` | run | configuration, input file names with checksums, network report. Written by `run_assignment` |
+| `run_metadata.json` | run | configuration, input file names with checksums, source commit, fuel stand-in weights, network report. Written by `run_assignment` |
 | `assignment_map.html` | run | the interactive map. Written by `run_assignment` unless `write_map=False` |
 
 `total_cost_eur` equals `choice_total_cost_eur` and includes penalties. Use `reported_total_cost_eur` for the cost a vessel actually incurs.
 
-Per trip, `distance_cost_eur`, `time_cost_eur`, `fuel_cost_eur` and `fixed_cost_eur` add up to `reported_total_cost_eur`. `lock_passages` counts the locks on the route. An edge row repeats the section's distance, speed, lock count and lock time, so one trip can be checked without a join. `trace_trip(result, trip_id)` returns that table for one trip.
+Per trip, `distance_cost_eur`, `time_cost_eur`, `fuel_cost_eur` and `fixed_cost_eur` add up to `reported_total_cost_eur`. `lock_passages` counts the locks on the route. An edge row repeats the section's distance, speed, lock count and lock time, so one trip can be checked without a join. `trace_trip(result, trip_id)` returns that table for one trip. `io.audit_assignment_outputs` recomputes every column of a written run from its input files, see [Checking a run](workflow.md#checking-a-run).
 
 **Time period.** The assignment does not use time. Every trip in the input file is routed once, whatever its date, and the outputs add up all of them. A run therefore covers exactly the period of its input file. To assign one period, set `period_start` and `period_end` in `AssignmentConfig`, or call `io.filter_trips_by_period`. Both use `Eerste_Tijdstip`, the time at the first counting point. The start is included and the end is not. That time is kept per trip as `departure_time`. `Begintijd_evenement` is not a start time: in the 2026 register it equals the last counting-point time in 98.1 % of rows.
 
-Trips with `vessel_fail`, `cost_fail` or `snap_fail` have no route. They are in `voyages.parquet` with a reason but absent from `voyage_edges.parquet` and the intensity tables, so intensity counts routed trips only.
+### Every column
+
+The tables below list every column in file order. A test holds the same lists, so a renamed or added column fails until both are updated.
+
+`voyages.parquet`. The first 24 columns are filled for every trip. The rest are filled for a routed trip and empty otherwise.
+
+| Column | Unit | Meaning |
+| --- | --- | --- |
+| `voyage_index` | number | position of the trip in the run, the key to `voyage_edges.parquet` |
+| `trip_id` | text | dataset label, year and source trip id |
+| `departure_time` | text | time at the first counting point, as given. Not used for routing |
+| `source_vessel_class` | text | vessel class from the source, in canonical letter case |
+| `vessel_rws_class` | text | the reference class after `class_aliases`. Empty for `vessel_fail` |
+| `appearance` | text | cost-rate group: `container`, `droge_bulk`, `natte_bulk` or `overig` |
+| `appearance_source` | text | the rule that gave the appearance |
+| `is_loaded` | true or false | cargo above zero |
+| `cargo_t` | t | cargo on board |
+| `capacity_t` | t | capacity from the trip record |
+| `loading_ratio` | 0 to 1 | cargo divided by capacity, at most 1. 0 for an empty trip |
+| `loading_ratio_source` | text | how the ratio was found |
+| `status` | text | see [Enumerations](enumerations.md) |
+| `detail` | text | the reason for a failure. Empty for a routed trip |
+| `origin_node`, `destination_node` | number | position of the network node, -1 without a point |
+| `origin_node_id`, `destination_node_id` | text | network node id |
+| `origin_snap_m`, `destination_snap_m` | m | distance from the point to the nearest section |
+| `origin_node_distance_m`, `destination_node_distance_m` | m | distance from the point to the chosen node, the nearer end of that section |
+| `routing_loading_ratio` | 0 to 1 | the loading ratio the route search used, rounded to `routing_ratio_step` |
+| `route_metric` | text | what the search minimised |
+| `n_edges` | count | sailed sections |
+| `distance_km` | km | route length |
+| `route_weight` | EUR or h | the minimised total. EUR for `travel_cost_eur`, hours for `travel_time`. Found at the rounded loading ratio, with penalties and without the fixed trip cost |
+| `reported_time_h` | h | sailing time plus lock time |
+| `choice_time_h` | h | `reported_time_h` plus `penalty_total_h` |
+| `fuel_l` | l | fuel while sailing and while waiting at locks |
+| `lock_passages` | count | locks on the route |
+| `distance_cost_eur`, `time_cost_eur`, `fuel_cost_eur` | EUR | the three cost parts, summed over the sections |
+| `fixed_cost_eur` | EUR | loading, unloading and waiting, once per trip. 0 for an empty trip |
+| `reported_total_cost_eur` | EUR | the three parts plus the fixed cost. The cost a vessel incurs |
+| `choice_total_cost_eur` | EUR | reported total plus penalty hours times the hourly rate |
+| `total_cost_eur` | EUR | equal to `choice_total_cost_eur` |
+| `penalty_total_h` | h | penalty hours on the route |
+| `penalised_section_count` | count | sections with at least one unmet limit or preference, also one of 0 h |
+| `fuel_lowest_confidence` | text | the weakest `fuel_confidence` on the route. Empty for a trip that sails no section |
+| `cost_rate_source` | text | source label of the cost-rate row |
+
+`voyage_edges.parquet`. Every column is filled, except `fuel_proxy_capacity_scale`.
+
+| Column | Unit | Meaning |
+| --- | --- | --- |
+| `voyage_index`, `trip_id` | number, text | the trip |
+| `seq` | number | order of the section on the route, from 0 |
+| `edge_index`, `arc_id` | number, text | the section |
+| `from_node`, `to_node` | text | node ids in sailing direction |
+| `distance_km`, `speed_km_per_h`, `lock_count`, `lock_time_h` | km, km/h, count, h | section attributes |
+| `penalty_beam_h`, `penalty_length_h`, `penalty_draught_h`, `penalty_air_draught_h`, `penalty_undetermined_h`, `penalty_cemt_h`, `penalty_sea_h` | h | penalty per type |
+| `penalty_total_h` | h | their sum |
+| `reported_time_h` | h | `distance_km / speed_km_per_h + lock_time_h` |
+| `distance_cost_eur` | EUR | distance rate times `distance_km` |
+| `time_cost_eur` | EUR | hourly rate times `reported_time_h` |
+| `fuel_cost_eur` | EUR | `fuel_l` times the fuel price |
+| `reported_cost_eur` | EUR | the three parts together |
+| `choice_cost_eur` | EUR | `reported_cost_eur` plus hourly rate times `penalty_total_h` |
+| `fuel_l` | l | `fuel_rate_l_per_km` times (`distance_km` + `speed_km_per_h` x idle fuel factor x `lock_time_h`) |
+| `fuel_rate_l_per_km` | l/km | fuel rate at the exact loading ratio |
+| `fuel_method`, `fuel_confidence` | text | see [Enumerations](enumerations.md#fuel-resolution-method) |
+| `fuel_requested_waterway_cemt_class` | text | waterway class asked for: that of the section, or the vessel's own class where the section has none |
+| `fuel_selected_vessel_rws_class` | text | the class whose fuel rows were read. Differs from `vessel_rws_class` for a borrowed rate |
+| `fuel_selected_waterway_cemt_class` | text | the waterway class read. Differs from the requested one for `waterway_proxy` |
+| `fuel_source_row_ids` | JSON list | `source_row_id` of the fuel rows read. Two rows for `waterway_interpolated` |
+| `fuel_proxy_capacity_scale` | factor | capacity of the vessel class divided by that of the stand-in, to the scaling exponent. Empty unless the rate is borrowed |
+| `vessel_rws_class`, `cargo_t`, `is_loaded` | text, t, true or false | repeated from the trip |
+
+With these columns one fuel rate can be recomputed from `fuel_observations.csv`: read the named rows at the trip's loading ratio, interpolate between two waterway classes where two rows are named, and multiply by the capacity scale.
+
+`intensity.geoparquet` and the layer `intensity`. Sums over the routed trips that use the section.
+
+| Column | Unit | Meaning |
+| --- | --- | --- |
+| `edge_index`, `arc_id`, `section_code`, `name`, `cemt_class`, `length_km`, `lock_count`, `geometry` | | the section |
+| `trip_count`, `trip_count_empty` | count | trips, and the empty ones among them |
+| `cargo_t` | t | cargo carried over the section |
+| `penalty_<type>_h`, `penalty_total_h` | h | penalty hours of all trips |
+| `reported_time_h` | h | time of all trips |
+| `distance_cost_eur`, `time_cost_eur`, `fuel_cost_eur`, `reported_cost_eur`, `choice_cost_eur` | EUR | cost of all trips |
+| `fuel_l` | l | fuel of all trips |
+
+Layer `penalised_edges`. One row per section, penalty type, structure and penalty.
+
+| Column | Unit | Meaning |
+| --- | --- | --- |
+| `edge_index`, `arc_id`, `section_code`, `name`, `geometry` | | the section |
+| `penalty_type` | text | `beam`, `length`, `draught`, `air_draught`, `undetermined`, `cemt` or `sea` |
+| `structure_id`, `structure_type` | text | the structure with the tightest limit. For `cemt` and `sea` the section code and `waterway` |
+| `limit_m` | m | that limit. Empty for `cemt` and `sea` |
+| `penalty_h` | h | penalty per trip |
+| `source` | text | where the limit comes from |
+| `trips`, `cargo_t`, `vessel_classes` | count, t, text | the trips that met it |
+
+Trips with `vessel_fail`, `cost_fail`, `snap_fail` or `no_path` have no route. They are in `voyages.parquet` with a reason but absent from `voyage_edges.parquet` and the intensity tables, so intensity counts routed trips only.
 
 [Back to contents](#contents)
 

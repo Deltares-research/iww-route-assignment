@@ -81,9 +81,23 @@ Covered: arc time and cost decomposition, the interest convention, the
 route-independent trip cost, the trip total, fuel interpolation over loading
 ratio and waterway class, profile separation, and scalar and batch equivalence.
 
-Not covered: routing, navigability, lock delays and unloading, which are later
-work packages; and the quality of any input dataset, which belongs to the
-coverage report of the case that uses it.
+Covered for the assignment, cases `V-ASSIGN-001` to `V-ASSIGN-009`: the route
+that minimises time or cost, the fixed cost added once, penalties that steer
+the choice and stay out of reported values, a penalty priced at the hourly
+rate, the rounded search load, a borrowed fuel rate sized by capacity, fuel
+read at the loading ratios its row states, a trip that sails no section, and a
+trip without a connected route.
+
+`tests/assignment/test_output_schema.py` holds every output column by name and
+order, and where a column may be empty.
+
+Not covered: lock delays and unloading, which are later work packages. The
+limits built from EuRIS and the snapping of trip points have unit tests, not
+verification cases. The quality of an input dataset belongs to the coverage
+report of the case that uses it.
+
+The audit in `io.output_audit` recomputes the outputs of a real run from its
+input files. See [Checking a run](workflow.md#checking-a-run).
 
 [Back to contents](#contents)
 
