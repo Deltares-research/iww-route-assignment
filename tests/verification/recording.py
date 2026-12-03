@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import iww_route_assignment
+from iww_route_assignment.io.provenance import source_revision
 
 REPORT_PATH_VARIABLE = "IWW_VERIFICATION_REPORT"
 
@@ -26,7 +26,7 @@ def write_report(exit_status: int, tolerance: float) -> Path | None:
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
-        "package_version": iww_route_assignment.__version__,
+        "source_revision": source_revision(),
         "python": sys.version.split()[0],
         "platform": platform.platform(),
         "tolerance": tolerance,

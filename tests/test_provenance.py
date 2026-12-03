@@ -9,6 +9,7 @@ from pathlib import Path
 
 from iww_route_assignment import AssignmentSettings, RouteCostMetric
 from iww_route_assignment.io import run_metadata, sha256_file, to_record, write_json
+from iww_route_assignment.io.provenance import source_revision
 
 
 @dataclass(frozen=True)
@@ -69,7 +70,7 @@ def test_run_metadata_records_names_and_checksums_not_folders(tmp_path: Path) ->
     }
     assert block["settings"]["n_workers"] == 2
     assert block["rules"] == ["rule-1"]
-    assert {"generated_at", "package_version", "python", "platform"} <= set(block)
+    assert {"generated_at", "source_revision", "python", "platform"} <= set(block)
     assert "private user folder" not in json.dumps(block)
 
 
@@ -93,3 +94,15 @@ def test_write_json_is_sorted_indented_and_creates_folders(tmp_path: Path) -> No
     assert text.endswith("}\n")
     assert text.index('"a"') < text.index('"b"') < text.index('"c"')
     assert json.loads(text) == {"a": "x/y", "b": "travel_time", "c": [1, 2]}
+
+
+def test_source_revision_names_the_commit_of_a_checkout_only(tmp_path: Path) -> None:
+    # A folder outside any source checkout has no revision.
+    assert source_revision(tmp_path) is None
+    revision = source_revision()
+    # The tests run from a git checkout or from an unpacked source archive.
+    if revision is not None:
+        assert set(revision) == {"commit", "uncommitted_changes"}
+        assert len(revision["commit"]) == 40 and int(revision["commit"], 16) >= 0
+        assert isinstance(revision["uncommitted_changes"], bool)
+        assert run_metadata({})["source_revision"] == revision
