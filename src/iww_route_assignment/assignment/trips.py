@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 
 import geopandas as gpd
 import numpy as np
@@ -27,8 +28,9 @@ TRIP_PENDING = "pending"
 class AssignmentTrips:
     """Validated trips with their origin and destination points, in the same order.
 
-    ``departure_times`` is optional ISO text per trip. It is carried to the outputs and
-    never used for routing.
+    ``departure_times`` is optional text per trip, copied to the outputs as written. Without
+    it the output shows each trip's parsed ``departure_time``. Routing never uses either;
+    the lock queue simulation uses the parsed time.
     """
 
     trips: tuple[TripObservation, ...]
@@ -133,6 +135,11 @@ def _cost_class(
     return appearance, appearance_source, ratio, ratio_source, ""
 
 
+def _departure_text(moment: datetime | None) -> str:
+    """Departure time as output text, for trips built without source text."""
+    return "" if moment is None else moment.isoformat(sep=" ")
+
+
 def _set_status(
     table: pd.DataFrame, rows: pd.Series, status: TripStatus, detail: str | pd.Series
 ) -> None:
@@ -163,7 +170,11 @@ def prepare_trips(
             {
                 "voyage_index": index,
                 "trip_id": trip.source_row_id,
-                "departure_time": trips.departure_times[index] if trips.departure_times else "",
+                "departure_time": (
+                    trips.departure_times[index]
+                    if trips.departure_times
+                    else _departure_text(trip.departure_time)
+                ),
                 "source_vessel_class": trip.vessel_rws_class,
                 "vessel_rws_class": catalogue.resolve_class(trip.vessel_rws_class),
                 "appearance": appearance,
@@ -174,9 +185,11 @@ def prepare_trips(
                 "loading_ratio": ratio,
                 "loading_ratio_source": ratio_source,
                 "cost_error": cost_error,
+                "departure_at": trip.departure_time,
             }
         )
     table = pd.DataFrame.from_records(records)
+    table["departure_at"] = pd.to_datetime(table["departure_at"])
     table["status"] = TRIP_PENDING
     table["detail"] = ""
 

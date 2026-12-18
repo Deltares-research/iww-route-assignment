@@ -69,7 +69,16 @@ SEGMENT_APPEARANCE = {
 }
 EMPTY_TRIP_APPEARANCE = ("overig", "assumption:empty-trip-appearance-v1")
 SIZE_KEYS = ("network_edges", "network_nodes", "network_components")
-PENALTY_TYPES = ("beam", "length", "draught", "air_draught", "undetermined", "cemt", "sea")
+PENALTY_TYPES = (
+    "beam",
+    "length",
+    "draught",
+    "air_draught",
+    "undetermined",
+    "cemt",
+    "sea",
+    "weir",
+)
 CONFIDENCE_ORDER = ("high", "medium", "low", "fallback")
 
 PENALTY_TYPES_FOR_COLUMNS = (
@@ -80,6 +89,7 @@ PENALTY_TYPES_FOR_COLUMNS = (
     "undetermined",
     "cemt",
     "sea",
+    "weir",
 )
 VOYAGE_COLUMNS = (
     "voyage_index",
@@ -453,6 +463,7 @@ class _Network:
     cemt: tuple[str | None, ...]
     water_names: tuple[str, ...]
     places: tuple[str, ...]
+    weir_canals: tuple[bool, ...]
 
 
 def _max(values: Sequence[float | None]) -> float | None:
@@ -543,6 +554,9 @@ def _read_network(graph_path: Path, structures: Path | None, rules: Mapping[str,
     lines: list[Any] = []
     limits: list[tuple[_Limit, ...]] = []
     lock_time = float(rules["lock_passage_time_h"])
+    # A run made before weir canals existed recorded no pattern, so it marks none.
+    weir_text = rules.get("weir_canal_pattern")
+    weir = re.compile(weir_text, re.IGNORECASE) if weir_text else None
     for u, v, data in graph.edges(data=True):
         code = _text(data.get("code"))
         arc_id = f"{u}|{v}"
@@ -602,6 +616,7 @@ def _read_network(graph_path: Path, structures: Path | None, rules: Mapping[str,
         tuple(row["cemt_class"] for row in rows),
         tuple(row["water_name"].strip().casefold() for row in rows),
         tuple(row["section_code"] or row["arc_id"] for row in rows),
+        tuple(bool(weir and weir.search(f"{row['name']} | {row['water_name']}")) for row in rows),
     )
 
 
@@ -793,6 +808,18 @@ class _Run:
                     None,
                     preferences["sea_h"],
                     "preference:sea-water-name",
+                    None,
+                )
+            )
+        if self.network.weir_canals[edge]:
+            found.append(
+                (
+                    "weir",
+                    where,
+                    "weir",
+                    None,
+                    preferences.get("weir_h", 0.0),
+                    "preference:weir-canal-not-navigable",
                     None,
                 )
             )
@@ -1783,7 +1810,8 @@ EDGE_RULES = {
     "penalty_undetermined_h": "undetermined_h when a limit exists and the vessel value is unknown",
     "penalty_cemt_h": "cemt_h when the vessel class is above the waterway class",
     "penalty_sea_h": "sea_h on a section whose water name is a sea name",
-    "penalty_total_h": "sum of the seven penalty columns",
+    "penalty_weir_h": "weir_h on a section whose name or water name matches the weir pattern",
+    "penalty_total_h": "sum of the eight penalty columns",
     "reported_time_h": "distance_km / speed_km_per_h + lock_time_h",
     "distance_cost_eur": "maint_km x distance_km",
     "time_cost_eur": "hourly rate x reported_time_h",
@@ -1885,7 +1913,7 @@ def _check_edges(run: _Run, trips: pd.DataFrame, traced: set[int]) -> dict[str, 
             check = c.same if name in _TEXT_EDGE_COLUMNS or name == "lock_count" else c.close
             check(f"C{number:02d}", "voyage_edges", name, rule, batch[name], expected[name], labels)
         c.add(
-            "C34",
+            f"C{6 + len(EDGE_RULES):02d}",
             "voyage_edges",
             "(all but fuel_proxy_capacity_scale)",
             "never empty",

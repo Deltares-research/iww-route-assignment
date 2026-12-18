@@ -25,6 +25,7 @@ PENALTIES = (
     "penalty_undetermined_h",
     "penalty_cemt_h",
     "penalty_sea_h",
+    "penalty_weir_h",
 )
 # Filled by trip preparation, for every trip.
 VOYAGE_INPUT_COLUMNS = (
@@ -219,7 +220,16 @@ ENUMERATIONS = {
     },
     "fuel_confidence": {"high", "medium", "low", "fallback"},
     "fuel_lowest_confidence": {"high", "medium", "low", "fallback", ""},
-    "penalty_type": {"beam", "length", "draught", "air_draught", "undetermined", "cemt", "sea"},
+    "penalty_type": {
+        "beam",
+        "length",
+        "draught",
+        "air_draught",
+        "undetermined",
+        "cemt",
+        "sea",
+        "weir",
+    },
 }
 
 

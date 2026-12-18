@@ -322,7 +322,7 @@ The audit shares no code with the cost, fuel, navigability and assignment module
 | --- | --- | --- |
 | `A` | column names and order, allowed values, filled and empty columns | the documented lists |
 | `B` | every trip column, the rejected rows, the repeated ids, snapping, the status and its reason | the trip register and the graph |
-| `C` | every sailed-section column: section attributes, the seven penalties, fuel rate with its method and source rows, time and the cost parts | the graph, the structures and the reference tables |
+| `C` | every sailed-section column: section attributes, the eight penalties, fuel rate with its method and source rows, time and the cost parts | the graph, the structures and the reference tables |
 | `E` | every trip result: sums of its sections, fixed cost, totals, `route_weight` | the sections and the cost-rate row |
 | `G` | the route is connected from origin to destination, and no route is cheaper | an independent shortest-path search |
 | `H` | sums per section, the map layers, the run totals | the sailed-section rows |

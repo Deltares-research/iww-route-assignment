@@ -89,7 +89,7 @@ Terms used here:
 
 ## Penalties
 
-Two kinds of penalty add hours to the route-choice weight. Each is set in a settings object.
+Penalties add hours to the route-choice weight. Each is set in a settings object.
 
 | Kind | Settings | Applies when | Default |
 | --- | --- | --- | --- |
@@ -101,6 +101,7 @@ Two kinds of penalty add hours to the route-choice weight. Each is set in a sett
 | Undetermined | `NavigabilityPenalties.undetermined_h` | a limit exists but the vessel value is unknown | 0 h, reported only |
 | CEMT | `RoutePreferences.cemt_h` | the vessel CEMT class is above the edge class | 1000 h |
 | Sea | `RoutePreferences.sea_h` | the water name is in `sea_water_names` | 100000 h |
+| Weir canal | `RoutePreferences.weir_h` | the edge passes a weir (a `Stuwkanaal`): vessels use the lock beside it | 1000 h |
 
 Rules:
 
@@ -151,7 +152,9 @@ Output names keep the older word voyage: `voyages.parquet` has one row per trip,
 
 Per trip, `distance_cost_eur`, `time_cost_eur`, `fuel_cost_eur` and `fixed_cost_eur` add up to `reported_total_cost_eur`. `lock_passages` counts the locks on the route. An edge row repeats the section's distance, speed, lock count and lock time, so one trip can be checked without a join. `trace_trip(result, trip_id)` returns that table for one trip. `io.audit_assignment_outputs` recomputes every column of a written run from its input files, see [Checking a run](workflow.md#checking-a-run).
 
-**Time period.** The assignment does not use time. Every trip in the input file is routed once, whatever its date, and the outputs add up all of them. A run therefore covers exactly the period of its input file. To assign one period, set `period_start` and `period_end` in `AssignmentConfig`, or call `io.filter_trips_by_period`. Both use `Eerste_Tijdstip`, the time at the first counting point. The start is included and the end is not. That time is kept per trip as `departure_time`. `Begintijd_evenement` is not a start time: in the 2026 register it equals the last counting-point time in 98.1 % of rows.
+With a `simulator` the routes are replayed in time and the result gains lock tables and columns. See [Lock queue simulation](lock-simulation.md#outputs).
+
+**Time period.** The free-flow assignment does not use time. Every trip in the input file is routed once, whatever its date, and the outputs add up all of them. A run therefore covers exactly the period of its input file. To assign one period, set `period_start` and `period_end` in `AssignmentConfig`, or call `io.filter_trips_by_period`. Both use `Eerste_Tijdstip`, the time at the first counting point. The start is included and the end is not. That time is kept per trip as `departure_time`. `Begintijd_evenement` is not a start time: in the 2026 register it equals the last counting-point time in 98.1 % of rows. The optional [lock queue simulation](lock-simulation.md) does use time: it starts each trip at its departure time (`Eerste_Tijdstip` for the extended IVS, the event time at the origin for the weekmonitor).
 
 ### Every column
 
@@ -207,7 +210,7 @@ The tables below list every column in file order. A test holds the same lists, s
 | `edge_index`, `arc_id` | number, text | the section |
 | `from_node`, `to_node` | text | node ids in sailing direction |
 | `distance_km`, `speed_km_per_h`, `lock_count`, `lock_time_h` | km, km/h, count, h | section attributes |
-| `penalty_beam_h`, `penalty_length_h`, `penalty_draught_h`, `penalty_air_draught_h`, `penalty_undetermined_h`, `penalty_cemt_h`, `penalty_sea_h` | h | penalty per type |
+| `penalty_beam_h`, `penalty_length_h`, `penalty_draught_h`, `penalty_air_draught_h`, `penalty_undetermined_h`, `penalty_cemt_h`, `penalty_sea_h`, `penalty_weir_h` | h | penalty per type |
 | `penalty_total_h` | h | their sum |
 | `reported_time_h` | h | `distance_km / speed_km_per_h + lock_time_h` |
 | `distance_cost_eur` | EUR | distance rate times `distance_km` |
@@ -272,7 +275,7 @@ Layer `penalised_edges`. One row per section, penalty type, structure and penalt
 | --- | --- | --- |
 | `voyage_index`, `trip_id`, `departure_time`, `vessel_rws_class`, `appearance`, `is_loaded`, `cargo_t` | | repeated from `voyages.parquet` |
 | `n_edges`, `distance_km`, `reported_time_h`, `choice_time_h` | count, km, h | repeated from `voyages.parquet` |
-| `penalty_beam_h` to `penalty_sea_h` | h | hours per penalty type, summed over the trip's sections |
+| `penalty_beam_h` to `penalty_weir_h` | h | hours per penalty type, summed over the trip's sections |
 | `penalty_total_h` | h | their sum |
 | `sections_with_penalty_hours` | count | sections with at least one penalty hour |
 | `reported_total_cost_eur` | EUR | cost without penalties |
@@ -357,7 +360,7 @@ The real-data run script lives in the external IWW scripts folder. Guard it with
 ## Assumptions and open points
 
 1. Speed per edge is the first positive EuRIS speed attribute, at least 1 km/h, else 10 km/h. It does not depend on the vessel.
-2. Lock passage time is 0.5 h per lock on a section. No lock waiting is modelled.
+2. Lock passage time is 0.5 h per lock on a section. No lock waiting is modelled, unless the optional [lock queue simulation](lock-simulation.md) is used.
 3. The network is undirected. Direction-dependent speeds and one-way rules are not modelled.
 4. The beam rule distinguishes Dutch structures (flat penalty) from others (per metre), using the first two letters of the structure id.
 5. Draught uses the full loaded draught for any loaded trip.
