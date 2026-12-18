@@ -372,7 +372,7 @@ Options of the map writer `io.write_assignment_map`:
 | `include_unused` | `True` | Draws the unused network in grey. |
 | `trip_labels` | `None` | Short names for trips in the trip picker, keyed by trip id with or without its dataset prefix. Labelled trips are listed first. |
 
-Map measures (`io.viewer.MEASURES`): `trips`, `cargo_t`, `cost_eur`, `fuel_l`, `time_h`, `empty_share`, `penalty_h`.
+Map measures: `trips`, `cargo_t` and `cost_eur` on every map (`io.viewer.MEASURES`). Then `penalty_<type>_h` for each penalty type with hours in the run, in the order beam, length, draught, air draught, undetermined, CEMT, sea, and `penalty_total_h` when there is at least one. `io.viewer.map_measures(result)` returns the list of one run.
 
 Options of the reference build:
 
