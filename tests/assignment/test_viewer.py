@@ -48,7 +48,7 @@ def test_map_offers_trips_cargo_and_cost(by_cost: AssignmentRun) -> None:
     assert data["measures"] == [
         {"key": "trips", "label": "Trips", "unit": "trips"},
         {"key": "cargo_t", "label": "Cargo", "unit": "t"},
-        {"key": "cost_eur", "label": "Reported cost", "unit": "EUR"},
+        {"key": "cost_eur", "label": "Cost without penalties", "unit": "EUR"},
     ]
     assert data["other_label"] == ""
     assert set(PENALTY_LABELS) == set(PENALTY_KEYS)
@@ -65,19 +65,25 @@ def test_map_offers_each_penalty_type_with_hours(workflow_files: WorkflowFiles) 
         "trips",
         "cargo_t",
         "cost_eur",
+        "choice_cost_eur",
         "penalty_draught_h",
         "penalty_total_h",
     ]
-    assert data["measures"][3] == {
+    assert data["measures"][3]["label"] == "Cost with penalties"
+    assert data["measures"][4] == {
         "key": "penalty_draught_h",
         "label": "Draught penalty",
         "unit": "h",
     }
-    assert data["measures"][4]["label"] == "All penalties"
+    assert data["measures"][5]["label"] == "All penalties"
     edges = {edge["i"]: edge for edge in data["edges"] if edge["u"]}
     assert edges[2]["v"]["penalty_draught_h"] == 0.3
     assert edges[2]["v"]["penalty_total_h"] == 0.3
     assert edges[0]["v"]["penalty_draught_h"] == 0.0
+    # At 30 EUR/h the 0.3 h on B-D add 9 EUR to its cost with penalties, 0.1 h per trip 3 EUR.
+    assert edges[2]["v"]["choice_cost_eur"] - edges[2]["v"]["cost_eur"] == pytest.approx(9, abs=1)
+    trip_a = next(t for t in data["trips"] if t["id"] == "a")
+    assert trip_a["choice_cost"] - trip_a["cost"] == pytest.approx(3, abs=1)
 
 
 def test_map_summary_matches_the_trip_table(by_cost: AssignmentRun) -> None:

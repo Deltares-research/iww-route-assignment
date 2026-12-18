@@ -109,6 +109,7 @@ class RoutingOutput:
         default_factory=lambda: {name: [] for name in EDGE_COLUMNS}
     )
     penalised: dict[tuple[Any, ...], list[Any]] = field(default_factory=dict)
+    trip_penalties: list[tuple[Any, ...]] = field(default_factory=list)
 
     def extend(self, other: RoutingOutput) -> None:
         self.trips.extend(other.trips)
@@ -116,6 +117,7 @@ class RoutingOutput:
             self.edges[name].extend(other.edges[name])
         for key, (trips, cargo, classes) in other.penalised.items():
             self._add_penalised(key, trips, cargo, classes)
+        self.trip_penalties.extend(other.trip_penalties)
 
     def _add_penalised(
         self, key: tuple[Any, ...], trips: int, cargo: float, classes: set[str]
@@ -258,26 +260,61 @@ def _record_edges(
         columns[name].append(values)
 
 
+TRIP_PENALTY_FIELDS = (
+    "voyage_index",
+    "seq",
+    "edge_index",
+    "penalty_type",
+    "structure_id",
+    "structure_type",
+    "required_m",
+    "limit_m",
+    "penalty_h",
+    "source",
+)
+"""One unmet limit or preference on one sailed section of one trip, as routing records it."""
+
+
 def _record_penalties(
     output: RoutingOutput, edges: npt.NDArray[np.int64], profile: PenaltyProfile, row: Any
 ) -> int:
+    """Record every unmet limit and preference on the route. Return the sections with one.
+
+    A limit with a penalty of 0 hours is recorded too, so the outputs show it was not met.
+    """
     penalised = 0
-    for edge in dict.fromkeys(edges.tolist()):
+    trip = int(row.voyage_index)
+    for seq, edge in enumerate(edges.tolist()):
         details = profile.details.get(edge)
         if not details:
             continue
         penalised += 1
         for d in details:
+            structure_type = d.structure_type.value if d.structure_type else ""
             key = (
                 edge,
                 d.penalty_type.value,
                 d.structure_id or "",
-                d.structure_type.value if d.structure_type else "",
+                structure_type,
                 d.limit_m,
                 d.penalty_h,
                 d.source,
             )
             output._add_penalised(key, 1, float(row.cargo_t), {row.vessel_rws_class})
+            output.trip_penalties.append(
+                (
+                    trip,
+                    seq,
+                    edge,
+                    d.penalty_type.value,
+                    d.structure_id or "",
+                    structure_type,
+                    d.required_m,
+                    d.limit_m,
+                    d.penalty_h,
+                    d.source,
+                )
+            )
     return penalised
 
 

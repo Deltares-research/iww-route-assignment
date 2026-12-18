@@ -14,7 +14,12 @@ import pandas as pd
 import pytest
 
 import iww_route_assignment.io.output_audit as output_audit
-from iww_route_assignment import AssignmentRun, ValidationError, run_assignment
+from iww_route_assignment import (
+    AssignmentRun,
+    NavigabilityPenalties,
+    ValidationError,
+    run_assignment,
+)
 from iww_route_assignment.io import audit_assignment_outputs, audit_failures, explain_trip
 
 from .conftest import WorkflowFiles, workflow_config, workflow_paths
@@ -185,3 +190,22 @@ def test_explain_trip_lists_expected_beside_output(
         explain_trip(
             workflow_files.trips, workflow_files.graph, workflow_files.reference, folder, "none"
         )
+
+
+def test_penalty_tables_are_checked_and_a_changed_penalty_fails(
+    tmp_path: Path, workflow_files: WorkflowFiles
+) -> None:
+    folder = tmp_path / "penalties"
+    config = workflow_config(penalties=NavigabilityPenalties(draught_h=0.1))
+    run_assignment(workflow_paths(workflow_files), config, folder, write_map=False)
+    checks = _audit(workflow_files, folder).set_index("check_id")
+    assert checks["passed"].all(), _failed(checks.reset_index())
+    penalty = checks[checks["table"] == "voyage_penalties"]
+    summary = checks[checks["table"] == "penalised_voyages"]
+    assert penalty.set_index("column").loc["penalty_h", "rows_tested"] == 3
+    assert summary.set_index("column").loc["penalty_cost_eur", "rows_tested"] == 3
+    _change(folder / "voyage_penalties.parquet", "penalty_h", 0, 2.0)
+    changed = _audit(workflow_files, folder)
+    failed = audit_failures(changed)
+    assert set(failed["column"]) == {"penalty_h"}
+    assert TRIP_A in failed["worst_example"].iloc[0]

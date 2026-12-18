@@ -13,7 +13,7 @@ import geopandas as gpd
 import pandas as pd
 import pytest
 
-from iww_route_assignment import AssignmentRun, run_assignment
+from iww_route_assignment import AssignmentRun, NavigabilityPenalties, run_assignment
 
 from .conftest import WorkflowFiles, workflow_config, workflow_paths
 
@@ -300,3 +300,89 @@ def test_fuel_audit_names_the_source_row_of_an_observed_rate(run: AssignmentRun)
     ]
     assert set(edges["fuel_source_row_ids"]) == {json.dumps([row["source_row_id"].iloc[0]])}
     assert edges["fuel_proxy_capacity_scale"].isna().all()
+
+
+TRIP_PENALTY_COLUMNS = (
+    "voyage_index",
+    "trip_id",
+    "seq",
+    "edge_index",
+    "arc_id",
+    "section_code",
+    "name",
+    "penalty_type",
+    "structure_id",
+    "structure_type",
+    "required_m",
+    "limit_m",
+    "penalty_h",
+    "source",
+    "vessel_rws_class",
+    "is_loaded",
+)
+PENALISED_TRIP_COLUMNS = (
+    "voyage_index",
+    "trip_id",
+    "departure_time",
+    "vessel_rws_class",
+    "appearance",
+    "is_loaded",
+    "cargo_t",
+    "n_edges",
+    "distance_km",
+    "reported_time_h",
+    "choice_time_h",
+    *PENALTIES,
+    "penalty_total_h",
+    "sections_with_penalty_hours",
+    "reported_total_cost_eur",
+    "penalty_cost_eur",
+    "choice_total_cost_eur",
+    "limits_with_penalty",
+)
+
+
+def test_penalty_tables_list_each_unmet_limit_and_each_penalised_trip(
+    tmp_path: Path, workflow_files: WorkflowFiles
+) -> None:
+    # The lock sill on B-D is 2.0 m deep. The loaded trips a, c and h draw 2.2 m and keep
+    # A-B-D: 0.1 h each is too little to change the route. Empty trip b draws 1.0 m.
+    config = workflow_config(penalties=NavigabilityPenalties(draught_h=0.1))
+    run = run_assignment(workflow_paths(workflow_files), config, tmp_path / "out", write_map=False)
+    penalties = pd.read_parquet(run.output_files["trip_penalties"])
+    assert tuple(penalties.columns) == TRIP_PENALTY_COLUMNS
+    assert [str(t).rsplit(":", 1)[-1] for t in penalties["trip_id"]] == ["a", "c", "h"]
+    first = penalties.iloc[0]
+    assert (first["seq"], first["arc_id"], first["section_code"]) == (1, "B|D", "NL02")
+    assert (first["penalty_type"], first["structure_id"], first["structure_type"]) == (
+        "draught",
+        "NLLOCK1",
+        "lock",
+    )
+    assert (first["required_m"], first["limit_m"], first["penalty_h"]) == pytest.approx(
+        (2.2, 2.0, 0.1)
+    )
+    assert bool(first["is_loaded"]) and first["vessel_rws_class"] == "M1"
+
+    table = pd.read_csv(run.output_files["penalised_trips"])
+    assert tuple(table.columns) == PENALISED_TRIP_COLUMNS
+    assert [str(t).rsplit(":", 1)[-1] for t in table["trip_id"]] == ["a", "c", "h"]
+    a = table.iloc[0]
+    assert (a["penalty_draught_h"], a["penalty_total_h"], a["penalty_beam_h"]) == pytest.approx(
+        (0.1, 0.1, 0.0)
+    )
+    assert a["sections_with_penalty_hours"] == 1
+    # Trip a without penalties: 1410 EUR. 0.1 h at 30 EUR/h adds 3 EUR.
+    assert a["reported_total_cost_eur"] == pytest.approx(1410.0)
+    assert a["penalty_cost_eur"] == pytest.approx(3.0)
+    assert a["choice_total_cost_eur"] == pytest.approx(1413.0)
+    assert a["limits_with_penalty"] == "draught NLLOCK1 2 m"
+
+
+def test_penalty_tables_without_penalty_hours(run: AssignmentRun) -> None:
+    # By default the draught limit costs 0 h: the limit is listed, no trip has penalty hours.
+    penalties = pd.read_parquet(run.output_files["trip_penalties"])
+    assert set(penalties["penalty_type"]) == {"draught"}
+    assert penalties["penalty_h"].eq(0).all()
+    table = pd.read_csv(run.output_files["penalised_trips"])
+    assert tuple(table.columns) == PENALISED_TRIP_COLUMNS and table.empty

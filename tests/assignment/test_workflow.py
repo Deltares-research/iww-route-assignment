@@ -185,10 +185,12 @@ def test_run_assignment_writes_every_output(tmp_path: Path, workflow_files: Work
         "gpkg",
         "intensity",
         "map",
+        "penalised_trips",
         "rejections",
         "run_metadata",
         "summary",
         "trip_edges",
+        "trip_penalties",
         "trips",
     ]
     assert all(path.is_file() for path in run.output_files.values())

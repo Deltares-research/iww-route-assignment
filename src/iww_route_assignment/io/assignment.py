@@ -11,7 +11,12 @@ from typing import Any
 import geopandas as gpd
 import pandas as pd
 
-from ..assignment import AssignmentResult, AssignmentSettings, AssignmentTrips
+from ..assignment import (
+    AssignmentResult,
+    AssignmentSettings,
+    AssignmentTrips,
+    penalised_trip_table,
+)
 from ..domain.enums import DuplicateTripRule, IvsFormat
 from ..domain.models import AppearanceRule
 from ._frames import require_columns
@@ -43,6 +48,8 @@ TRIP_ID_COLUMNS = {
 OUTPUT_FILES = {
     "trips": "voyages.parquet",
     "trip_edges": "voyage_edges.parquet",
+    "trip_penalties": "voyage_penalties.parquet",
+    "penalised_trips": "penalised_voyages.csv",
     "intensity": "intensity.geoparquet",
     "gpkg": "assignment.gpkg",
     "rejections": "trip_rejections.csv",
@@ -140,7 +147,10 @@ def write_assignment_outputs(
     *,
     metadata: Mapping[str, Any] | None = None,
 ) -> dict[str, Path]:
-    """Write trips, rejected rows, trip edges, intensity, penalised edges and a summary.
+    """Write trips, rejected rows, trip edges, penalties, intensity and a summary.
+
+    ``voyage_penalties.parquet`` lists every unmet limit and preference per trip and section.
+    ``penalised_voyages.csv`` has one row per trip with penalty hours, for a spreadsheet.
 
     ``assignment.gpkg`` holds the layers ``intensity`` and ``penalised_edges`` for GIS.
     ``summary.json`` holds status counts, coverage gaps and ``metadata``.
@@ -150,6 +160,8 @@ def write_assignment_outputs(
     paths = {name: folder / file for name, file in OUTPUT_FILES.items()}
     result.trips.to_parquet(paths["trips"], index=False)
     result.trip_edges.to_parquet(paths["trip_edges"], index=False)
+    result.trip_penalties.to_parquet(paths["trip_penalties"], index=False)
+    penalised_trip_table(result).to_csv(paths["penalised_trips"], index=False)
     result.intensity.to_parquet(paths["intensity"], index=False)
     trip_rejections_to_frame(result.rejections).to_csv(paths["rejections"], index=False)
     paths["gpkg"].unlink(missing_ok=True)

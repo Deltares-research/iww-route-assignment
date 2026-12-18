@@ -3,9 +3,10 @@
 The file holds the data as JSON and draws it with Leaflet in the browser. No Python map
 library is needed. Viewing needs an internet connection for Leaflet and the background tiles.
 
-One measure at a time, chosen from a list: trips, cargo, reported cost, or the penalty hours
-of each limit type that has any in the run. Colour and width of a section follow that measure in
-five classes. Sections without a value and the unused network are drawn as thin grey lines.
+One measure at a time, chosen from a list: trips, cargo, cost without penalties, and, when the
+run has penalties, cost with penalties and the penalty hours of each limit type that has any.
+Colour and width of a section follow that measure in five classes. Sections without a value
+and the unused network are drawn as thin grey lines.
 Clicking a section shows its figures and every unmet limit. For a small run a trip can be
 picked to see its route, beside the route of a second result when one is given.
 """
@@ -27,7 +28,7 @@ from ..domain.enums import TripStatus
 MEASURES = (
     ("trips", "Trips", "trips", "trip_count", 0),
     ("cargo_t", "Cargo", "t", "cargo_t", 0),
-    ("cost_eur", "Reported cost", "EUR", "reported_cost_eur", 0),
+    ("cost_eur", "Cost without penalties", "EUR", "reported_cost_eur", 0),
 )
 """Key, label, unit, intensity column and rounding of the measures every map offers."""
 
@@ -48,20 +49,26 @@ PENALTY_LABELS = {
 
 
 def map_measures(result: AssignmentResult) -> list[tuple[str, str, str, str, int]]:
-    """The measures of one map: the three of ``MEASURES``, then each penalty with hours.
+    """The measures of one map: the three of ``MEASURES``, then, when the run has penalties,
+    the cost with penalties, each penalty type with hours and all penalties together.
 
-    A penalty is summed over the trips on a section, in hours. ``All penalties`` follows the
-    penalty types when there is at least one.
+    The cost with penalties prices the penalty hours at the vessel's hourly rate. A penalty is
+    summed over the trips on a section, in hours.
     """
-    measures = list(MEASURES)
     intensity = result.intensity
-    for kind in PENALTY_KEYS:
-        column = f"penalty_{kind}_h"
-        if column in intensity and float(intensity[column].sum()) > 0:
-            measures.append((column, PENALTY_LABELS[kind], "h", column, 1))
-    if len(measures) > len(MEASURES):
-        measures.append(("penalty_total_h", "All penalties", "h", "penalty_total_h", 1))
-    return measures
+    penalties = [
+        (f"penalty_{kind}_h", PENALTY_LABELS[kind], "h", f"penalty_{kind}_h", 1)
+        for kind in PENALTY_KEYS
+        if f"penalty_{kind}_h" in intensity and float(intensity[f"penalty_{kind}_h"].sum()) > 0
+    ]
+    if not penalties:
+        return list(MEASURES)
+    return [
+        *MEASURES,
+        ("choice_cost_eur", "Cost with penalties", "EUR", "choice_cost_eur", 0),
+        *penalties,
+        ("penalty_total_h", "All penalties", "h", "penalty_total_h", 1),
+    ]
 
 
 def _line_coordinates(
@@ -177,6 +184,7 @@ def _trip_records(
                 "fuel_cost": _number(trip.fuel_cost_eur, 0),
                 "fixed_cost": _number(trip.fixed_cost_eur, 0),
                 "cost": _number(trip.reported_total_cost_eur, 0),
+                "choice_cost": _number(trip.choice_total_cost_eur, 0),
                 "penalty_h": _number(trip.penalty_total_h, 0),
                 "confidence": trip.fuel_lowest_confidence,
             }

@@ -97,7 +97,7 @@ flowchart LR
         A["assign: dimension control, cost, route search"]
     end
     subgraph OUT["Run outputs"]
-        O1["voyages.parquet, voyage_edges.parquet"]
+        O1["voyages.parquet, voyage_edges.parquet, voyage_penalties.parquet, penalised_voyages.csv"]
         O2["intensity.geoparquet, assignment.gpkg"]
         O3["trip_rejections.csv, summary.json, run_metadata.json"]
         O4["assignment_map.html"]
@@ -326,6 +326,7 @@ The audit shares no code with the cost, fuel, navigability and assignment module
 | `E` | every trip result: sums of its sections, fixed cost, totals, `route_weight` | the sections and the cost-rate row |
 | `G` | the route is connected from origin to destination, and no route is cheaper | an independent shortest-path search |
 | `H` | sums per section, the map layers, the run totals | the sailed-section rows |
+| `P` | every unmet limit per trip and section, and the table of penalised trips | the graph, the structures, the vessel tables and the trips |
 
 The result has one row per check: `check_id`, `table`, `column`, `rule`, `rows_tested`, `rows_failed`, `largest_deviation`, `worst_example` and `passed`. Numbers must agree within 1e-9, which allows for the order of additions and nothing else.
 
@@ -341,7 +342,7 @@ A passed audit shows that the outputs follow from the inputs by the documented r
 
 `io.write_assignment_map(result, network, path)` writes one HTML file. `run_assignment` writes it as `assignment_map.html` unless `write_map=False`.
 
-- One measure at a time, chosen from a list: trips, cargo, reported cost, and the penalty hours of each limit type that has any in the run, then all penalties together. Penalty hours are summed over the trips on a section.
+- One measure at a time, chosen from a list: trips, cargo, cost without penalties and, when the run has penalties, cost with penalties, the penalty hours of each limit type that has any, and all penalties together. Penalty hours are summed over the trips on a section. Cost with penalties prices them at the vessel's hourly rate.
 - Colour and width of a section follow the measure in up to five classes with about the same number of sections each. Penalties use a warm colour ramp, the other measures a blue one.
 - Sections without a value, and the unused network, are thin grey lines.
 - A click on a section shows its length, class, locks, every measure and each unmet limit with its structure and the trips that met it.
@@ -365,6 +366,7 @@ The file holds the data. Viewing needs an internet connection for the map librar
 | Check tables | `module_check_tables`, `largest_hand_difference_eur` | `io.checks` |
 | Independent audit | `audit_assignment_outputs`, `audit_failures`, `explain_trip` | `io.output_audit` |
 | One trip | `trace_trip` | `assignment.trace` |
+| Trips with penalties | `penalised_trip_table` | `assignment.runner` |
 | Map | `write_assignment_map`, `assignment_map_data` | `io.viewer` |
 
 [Back to contents](#contents)

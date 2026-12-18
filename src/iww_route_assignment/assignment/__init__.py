@@ -13,7 +13,15 @@ from .pricing import (
     routing_loading_ratio,
     search_weights,
 )
-from .runner import AssignmentResult, assign_traffic, edge_table, edge_travel
+from .runner import (
+    PENALISED_TRIP_COLUMNS,
+    TRIP_PENALTY_COLUMNS,
+    AssignmentResult,
+    assign_traffic,
+    edge_table,
+    edge_travel,
+    penalised_trip_table,
+)
 from .settings import (
     DEFAULT_SEA_WATER_NAMES,
     AssignmentSettings,
@@ -30,6 +38,9 @@ __all__ = [
     "SNAP_CRS",
     "AssignmentNetwork",
     "AssignmentResult",
+    "PENALISED_TRIP_COLUMNS",
+    "TRIP_PENALTY_COLUMNS",
+    "penalised_trip_table",
     "AssignmentSettings",
     "AssignmentTrips",
     "CostCoverageReport",

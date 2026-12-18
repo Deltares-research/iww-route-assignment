@@ -163,13 +163,14 @@ function showTrip() {
   if (t.status !== "success") {
     rows.push(["Not routed", `<span class="limit">${t.detail}</span>`]);
   } else {
-    rows.push(["Route", `${num(t.km, 1)} km, ${num(t.h, 2)} h`], ["Reported cost", num(t.cost) + " EUR"],
+    rows.push(["Route", `${num(t.km, 1)} km, ${num(t.h, 2)} h`], ["Cost without penalties", num(t.cost) + " EUR"],
       ["Penalty", num(t.penalty_h) + " h"]);
+    if (t.penalty_h > 0) rows.push(["Cost with penalties", num(t.choice_cost) + " EUR"]);
     key = `<div class="key"><i style="height:4px;background:#c0392b"></i>${by[0].toUpperCase() + by.slice(1)} route, the one this run chose</div>`;
     if (t.alt) {
       const same = JSON.stringify(t.alt.e) === JSON.stringify(t.e);
       rows.push([`${otherBy[0].toUpperCase() + otherBy.slice(1)} route instead`,
-        same ? "the same route" : `${num(t.alt.km, 1)} km, ${num(t.alt.h, 2)} h, ${num(t.alt.cost)} EUR`]);
+        same ? "the same route" : `${num(t.alt.km, 1)} km, ${num(t.alt.h, 2)} h, ${num(t.alt.cost)} EUR without penalties`]);
       if (!same) {
         key += `<div class="key"><i style="border-top:3px dotted #7a5c00"></i>${otherBy[0].toUpperCase() + otherBy.slice(1)} route, where it differs</div>`;
         drawRoute(t.alt.e, "#7a5c00", "2 8");
@@ -186,7 +187,7 @@ const S = DATA.summary;
 $("title").textContent = DATA.title;
 $("subtitle").textContent = `${num(S.routed)} of ${num(S.trips)} trips routed` +
   (S.rejected ? `, ${num(S.rejected)} ${S.rejected === 1 ? "row" : "rows"} rejected` : "") +
-  ` · ${short(S.cost_eur)} EUR reported · search by ${S.metric.replace("travel_", "").replace("_eur", "")}`;
+  ` · ${short(S.cost_eur)} EUR without penalties · search by ${S.metric.replace("travel_", "").replace("_eur", "")}`;
 $("measure").innerHTML = DATA.measures.map((m) => `<option value="${m.key}">${m.label}</option>`).join("");
 $("measure").addEventListener("change", render);
 if (DATA.trips.length) {
