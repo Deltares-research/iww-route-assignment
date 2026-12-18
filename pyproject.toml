@@ -19,6 +19,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
+    "contextily>=1.7.1",
     "dask[distributed]>=2026.8.0",
     "geopandas>=1.2.0",
     "networkx>=3.7",
