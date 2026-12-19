@@ -510,6 +510,8 @@ Section length, speed, waterway class and the limits of fairways, locks and brid
 
 These are not taken from a source. Each run records the ones it uses in `run_metadata.json`.
 
+The penalty hours for limits a vessel does not meet are a model choice. The beam, length and CEMT values and the split by country were taken over from the prototype route search of fis-crawler (`assign.py`). They are deterrents, not measured costs. BIVAS works differently: it treats length and beam as hard limits and relaxes them only when a trip has no route, with a penalty in minutes per metre or decimetre over the limit per km sailed (requirement R0016).
+
 | Value | Number | Where it is set |
 | --- | --- | --- |
 | Fuel price | 1.20 EUR per litre | run script, `ScenarioCostParameters` |
@@ -517,10 +519,11 @@ These are not taken from a source. Each run records the ones it uses in `run_met
 | Cargo waiting time | 1.0 h per loaded trip | run script, `ScenarioCostParameters` |
 | Idle fuel factor | 0.15 of the hourly sailing use | default of `ScenarioCostParameters` |
 | Lock passage time | 0.5 h per lock | default of `EurisLimitRules` |
-| Beam and length penalty | 1,000 h | defaults of `NavigabilityPenalties` |
-| Beam penalty abroad | 5 h per metre | default of `NavigabilityPenalties` |
-| Draught and air draught penalty | 0 h, reported only | defaults of `NavigabilityPenalties` |
-| CEMT preference and sea penalty | 1,000 h and 100,000 h | defaults of `RoutePreferences` |
+| Beam and length penalty | 1,000 h, taken over from fis-crawler | defaults of `NavigabilityPenalties` |
+| Beam penalty abroad | 5 h per metre over the limit, taken over from fis-crawler | default of `NavigabilityPenalties` |
+| Draught and air draught penalty | 0 h, reported only. Depths and clearances depend on water levels, which are not read yet | defaults of `NavigabilityPenalties` |
+| CEMT preference and sea penalty | 1,000 h (taken over from fis-crawler) and 100,000 h | defaults of `RoutePreferences` |
+| Weir canal penalty | 1,000 h on a section that passes a weir, so vessels take the lock beside it | default of `RoutePreferences.weir_h` |
 | Rounding of the load for the route search | steps of 0.05 | run script, `AssignmentSettings` |
 | Stand-in weights, version `v3` | family 1, CEMT class 1, capacity 1, beam 0.5, length 0.5, loaded draught 0.5, empty draught 0.25. Every class with fuel figures competes, see [How the dimensions choose a stand-in](#how-the-dimensions-choose-a-stand-in) | defaults of `FuelProxyWeights` |
 | Size scaling of a borrowed fuel rate | capacity of the ship ÷ capacity of the stand-in | `FuelProxyWeights.capacity_scaling_exponent`, default 1. Leave-one-out test: mean error 38 % without scaling, 22 % with it |

@@ -24,7 +24,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from math import isfinite, log
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import geopandas as gpd
 import networkx as nx
@@ -69,9 +69,28 @@ SEGMENT_APPEARANCE = {
 }
 EMPTY_TRIP_APPEARANCE = ("overig", "assumption:empty-trip-appearance-v1")
 SIZE_KEYS = ("network_edges", "network_nodes", "network_components")
-PENALTY_TYPES = ("beam", "length", "draught", "air_draught", "undetermined", "cemt", "sea")
+PENALTY_TYPES = (
+    "beam",
+    "length",
+    "draught",
+    "air_draught",
+    "undetermined",
+    "cemt",
+    "sea",
+    "weir",
+)
 CONFIDENCE_ORDER = ("high", "medium", "low", "fallback")
 
+PENALTY_TYPES_FOR_COLUMNS = (
+    "beam",
+    "length",
+    "draught",
+    "air_draught",
+    "undetermined",
+    "cemt",
+    "sea",
+    "weir",
+)
 VOYAGE_COLUMNS = (
     "voyage_index",
     "trip_id",
@@ -192,6 +211,44 @@ PENALISED_COLUMNS = (
     "geometry",
 )
 REJECTION_COLUMNS = ("source_row_id", "reason", "detail")
+TRIP_PENALTY_COLUMNS = (
+    "voyage_index",
+    "trip_id",
+    "seq",
+    "edge_index",
+    "arc_id",
+    "section_code",
+    "name",
+    "penalty_type",
+    "structure_id",
+    "structure_type",
+    "required_m",
+    "limit_m",
+    "penalty_h",
+    "source",
+    "vessel_rws_class",
+    "is_loaded",
+)
+PENALISED_TRIP_COLUMNS = (
+    "voyage_index",
+    "trip_id",
+    "departure_time",
+    "vessel_rws_class",
+    "appearance",
+    "is_loaded",
+    "cargo_t",
+    "n_edges",
+    "distance_km",
+    "reported_time_h",
+    "choice_time_h",
+    *(f"penalty_{kind}_h" for kind in PENALTY_TYPES_FOR_COLUMNS),
+    "penalty_total_h",
+    "sections_with_penalty_hours",
+    "reported_total_cost_eur",
+    "penalty_cost_eur",
+    "choice_total_cost_eur",
+    "limits_with_penalty",
+)
 SUMMARY_KEYS = frozenset(
     {
         "trips",
@@ -406,6 +463,7 @@ class _Network:
     cemt: tuple[str | None, ...]
     water_names: tuple[str, ...]
     places: tuple[str, ...]
+    weir_canals: tuple[bool, ...]
 
 
 def _max(values: Sequence[float | None]) -> float | None:
@@ -496,6 +554,9 @@ def _read_network(graph_path: Path, structures: Path | None, rules: Mapping[str,
     lines: list[Any] = []
     limits: list[tuple[_Limit, ...]] = []
     lock_time = float(rules["lock_passage_time_h"])
+    # A run made before weir canals existed recorded no pattern, so it marks none.
+    weir_text = rules.get("weir_canal_pattern")
+    weir = re.compile(weir_text, re.IGNORECASE) if weir_text else None
     for u, v, data in graph.edges(data=True):
         code = _text(data.get("code"))
         arc_id = f"{u}|{v}"
@@ -555,6 +616,7 @@ def _read_network(graph_path: Path, structures: Path | None, rules: Mapping[str,
         tuple(row["cemt_class"] for row in rows),
         tuple(row["water_name"].strip().casefold() for row in rows),
         tuple(row["section_code"] or row["arc_id"] for row in rows),
+        tuple(bool(weir and weir.search(f"{row['name']} | {row['water_name']}")) for row in rows),
     )
 
 
@@ -655,8 +717,9 @@ class _Run:
 
     def edge_penalties(
         self, edge: int, vessel: str, loaded: bool
-    ) -> list[tuple[str, str, str, float | None, float, str]]:
-        """Penalties on one section: type, structure, its type, limit, hours and source.
+    ) -> list[tuple[str, str, str, float | None, float, str, float | None]]:
+        """Penalties on one section: type, structure, its type, limit, hours, source and the
+        vessel value plus margin, which is empty for an unknown value and for a preference.
 
         One penalty per limit type, set by the tightest limit. A limit is not met when the
         vessel value plus its margin is above it. Equal is met.
@@ -682,7 +745,7 @@ class _Run:
                     unknown.append((kind, limit.structure_id, limit, limit_m))
                 elif value + margin > limit_m + 1e-9:
                     unmet[kind].append((limit_m, limit.structure_id, limit, value + margin))
-        found: list[tuple[str, str, str, float | None, float, str]] = []
+        found: list[tuple[str, str, str, float | None, float, str, float | None]] = []
         for kind in sorted(unmet):  # alphabetical: air_draught, beam, draught, length
             limit_m, _, limit, required = min(unmet[kind], key=lambda item: (item[0], item[1]))
             if kind == "beam":
@@ -696,7 +759,15 @@ class _Run:
             else:
                 hours = settings[f"{kind}_h"]
             found.append(
-                (kind, limit.structure_id, limit.structure_type, limit_m, hours, limit.source)
+                (
+                    kind,
+                    limit.structure_id,
+                    limit.structure_type,
+                    limit_m,
+                    hours,
+                    limit.source,
+                    required,
+                )
             )
         if unknown:
             kind, _, limit, limit_m = min(unknown, key=lambda item: (item[0], item[1]))
@@ -708,6 +779,7 @@ class _Run:
                     limit_m,
                     settings["undetermined_h"],
                     limit.source,
+                    None,
                 )
             )
         preferences = self.config["preferences"]
@@ -723,12 +795,33 @@ class _Run:
                     None,
                     preferences["cemt_h"],
                     "preference:vessel-cemt-above-waterway-cemt",
+                    None,
                 )
             )
         sea = {name.strip().casefold() for name in preferences["sea_water_names"]}
         if self.network.water_names[edge] in sea:
             found.append(
-                ("sea", where, "waterway", None, preferences["sea_h"], "preference:sea-water-name")
+                (
+                    "sea",
+                    where,
+                    "waterway",
+                    None,
+                    preferences["sea_h"],
+                    "preference:sea-water-name",
+                    None,
+                )
+            )
+        if self.network.weir_canals[edge]:
+            found.append(
+                (
+                    "weir",
+                    where,
+                    "weir",
+                    None,
+                    preferences.get("weir_h", 0.0),
+                    "preference:weir-canal-not-navigable",
+                    None,
+                )
             )
         return found
 
@@ -1371,7 +1464,7 @@ def _snap(run: _Run, wkt: pd.Series) -> pd.DataFrame:
         here = np.column_stack([shapely.get_x(geoms), shapely.get_y(geoms)])
         d_u = np.hypot(*(here - xy[u[nearest]]).T)
         d_v = np.hypot(*(here - xy[v[nearest]]).T)
-        rows = np.flatnonzero(valid)
+        rows = out.index[valid]
         out.loc[rows, "node"] = np.where(d_u <= d_v, u[nearest], v[nearest])
         out.loc[rows, "snap_m"] = distance
         out.loc[rows, "node_distance_m"] = np.minimum(d_u, d_v)
@@ -1717,7 +1810,8 @@ EDGE_RULES = {
     "penalty_undetermined_h": "undetermined_h when a limit exists and the vessel value is unknown",
     "penalty_cemt_h": "cemt_h when the vessel class is above the waterway class",
     "penalty_sea_h": "sea_h on a section whose water name is a sea name",
-    "penalty_total_h": "sum of the seven penalty columns",
+    "penalty_weir_h": "weir_h on a section whose name or water name matches the weir pattern",
+    "penalty_total_h": "sum of the eight penalty columns",
     "reported_time_h": "distance_km / speed_km_per_h + lock_time_h",
     "distance_cost_eur": "maint_km x distance_km",
     "time_cost_eur": "hourly rate x reported_time_h",
@@ -1780,6 +1874,8 @@ def _check_edges(run: _Run, trips: pd.DataFrame, traced: set[int]) -> dict[str, 
     node_position = {node: index for index, node in enumerate(run.network.node_ids)}
     chain: list[npt.NDArray[np.int64]] = []
     routes: dict[int, list[int]] = defaultdict(list)
+    penalty_rows: list[tuple[Any, ...]] = []
+    keys: dict[tuple[str, bool], npt.NDArray[np.int64]] = {}
     row_number = 0
     for batch in _edge_batches(run):
         labels = batch["trip_id"].astype(str) + " seq " + batch["seq"].astype(str)
@@ -1817,7 +1913,7 @@ def _check_edges(run: _Run, trips: pd.DataFrame, traced: set[int]) -> dict[str, 
             check = c.same if name in _TEXT_EDGE_COLUMNS or name == "lock_count" else c.close
             check(f"C{number:02d}", "voyage_edges", name, rule, batch[name], expected[name], labels)
         c.add(
-            "C34",
+            f"C{6 + len(EDGE_RULES):02d}",
             "voyage_edges",
             "(all but fuel_proxy_capacity_scale)",
             "never empty",
@@ -1871,6 +1967,20 @@ def _check_edges(run: _Run, trips: pd.DataFrame, traced: set[int]) -> dict[str, 
             )
         )
         row_number += len(batch)
+        # Every unmet limit and preference on a sailed section, in sailing order.
+        states = pd.DataFrame(
+            {"v": info["vessel_rws_class"].to_numpy(), "l": info["is_loaded"].to_numpy(dtype=bool)}
+        )
+        seqs = batch["seq"].to_numpy()
+        groups: dict[Any, Any] = states.groupby(["v", "l"], sort=False).indices
+        for group, rows in groups.items():
+            state = (str(group[0]), bool(group[1]))
+            details = run.profile(*state)[1]
+            if state not in keys:
+                keys[state] = np.fromiter(details, dtype=np.int64, count=len(details))
+            for r in rows[np.isin(edge[rows], keys[state])]:
+                for item in details[int(edge[r])]:
+                    penalty_rows.append((int(index[r]), int(seqs[r]), int(edge[r]), *item))
         if traced:
             keep = np.isin(index, list(traced))
             for trip_index, edge_index in zip(index[keep], edge[keep], strict=False):
@@ -1884,6 +1994,7 @@ def _check_edges(run: _Run, trips: pd.DataFrame, traced: set[int]) -> dict[str, 
         "met": met,
         "chain": np.vstack(chain) if chain else np.zeros((0, 6), dtype=np.int64),
         "routes": routes,
+        "penalty_rows": penalty_rows,
     }
 
 
@@ -2261,7 +2372,7 @@ def _check_aggregates(run: _Run, found: Mapping[str, Any]) -> None:
 
     expected: dict[tuple[Any, ...], list[Any]] = {}
     for (vessel, loaded, edge), (count, cargo) in found["met"].items():
-        for kind, structure, structure_type, limit, hours, source in run.profile(vessel, loaded)[
+        for kind, structure, structure_type, limit, hours, source, _ in run.profile(vessel, loaded)[
             1
         ].get(edge, ()):
             key = (
@@ -2365,12 +2476,220 @@ def _check_aggregates(run: _Run, found: Mapping[str, Any]) -> None:
 # Public functions --------------------------------------------------------------------------
 
 
+def _limit_text(rows: pd.DataFrame) -> str:
+    texts: dict[str, None] = {}
+    for kind, structure, limit in zip(
+        rows["penalty_type"], rows["structure_id"], rows["limit_m"], strict=True
+    ):
+        texts.setdefault(
+            f"{kind} {structure}".strip() + ("" if pd.isna(limit) else f" {limit:g} m"), None
+        )
+    return "; ".join(texts)
+
+
+def _check_penalties(run: _Run, found: Mapping[str, Any]) -> None:
+    """The penalty table per trip and section, and the summary per penalised trip."""
+    c, v, net = run.checks, run.voyages.set_index("voyage_index", drop=False), run.network.table
+    file = run.folder / "voyage_penalties.parquet"
+    if not file.is_file():
+        c.fact("P01", "voyage_penalties", "(file)", "present", False, "missing")
+        return
+    out = pd.read_parquet(file)
+    c.fact(
+        "P01",
+        "voyage_penalties",
+        "(all)",
+        "column names and order are the documented ones",
+        tuple(out.columns) == TRIP_PENALTY_COLUMNS,
+        f"found {list(out.columns)}",
+    )
+    names = [
+        "voyage_index",
+        "seq",
+        "edge_index",
+        "penalty_type",
+        "structure_id",
+        "structure_type",
+        "limit_m",
+        "penalty_h",
+        "source",
+        "required_m",
+    ]
+    made = pd.DataFrame(found["penalty_rows"], columns=names)
+    for name in ("limit_m", "penalty_h", "required_m"):
+        made[name] = pd.to_numeric(made[name], errors="coerce").astype(float)
+    exp = made.copy()
+    trip = v.loc[exp["voyage_index"].to_numpy()]
+    exp["trip_id"] = trip["trip_id"].to_numpy()
+    exp["vessel_rws_class"] = trip["vessel_rws_class"].to_numpy()
+    exp["is_loaded"] = trip["is_loaded"].to_numpy(dtype=bool)
+    for name in ("arc_id", "section_code", "name"):
+        exp[name] = net[name].to_numpy()[exp["edge_index"].to_numpy(dtype=np.int64)]
+    order = ["voyage_index", "seq", "penalty_type", "structure_id"]
+    exp = exp.sort_values(order, ignore_index=True)
+    got = out.sort_values(order, ignore_index=True)
+    same_rows = len(got) == len(exp) and all(
+        got[k].astype(str).tolist() == exp[k].astype(str).tolist() for k in order
+    )
+    c.fact(
+        "P02",
+        "voyage_penalties",
+        "voyage_index, seq, penalty_type, structure_id",
+        "one row per routed trip, sailed section and unmet limit or preference, also at 0 h",
+        same_rows,
+        f"{len(got)} rows, {len(exp)} expected",
+    )
+    if same_rows:
+        labels = got["trip_id"].astype(str) + " seq " + got["seq"].astype(str)
+        rules = {
+            "trip_id": "the trip",
+            "edge_index": "the sailed section",
+            "arc_id": "the two node ids of the section",
+            "section_code": "the section code in the graph",
+            "name": "the section name in the graph",
+            "structure_type": "waterway, lock or bridge of the tightest limit",
+            "required_m": "vessel value plus margin, empty for an unknown value or a preference",
+            "limit_m": "the tightest limit, empty for a preference",
+            "penalty_h": "the penalty hours of this limit for this vessel",
+            "source": "where the limit comes from",
+            "vessel_rws_class": "repeated from the trip",
+            "is_loaded": "repeated from the trip",
+        }
+        for number, (name, rule) in enumerate(rules.items(), start=3):
+            check = c.close if name in ("required_m", "limit_m", "penalty_h") else c.same
+            check(f"P{number:02d}", "voyage_penalties", name, rule, got[name], exp[name], labels)
+
+    file = run.folder / "penalised_voyages.csv"
+    if not file.is_file():
+        c.fact("P20", "penalised_voyages", "(file)", "present", False, "missing")
+        return
+    table = pd.read_csv(file, dtype={"trip_id": str, "limits_with_penalty": str})
+    c.fact(
+        "P20",
+        "penalised_voyages",
+        "(all)",
+        "column names and order are the documented ones",
+        tuple(table.columns) == PENALISED_TRIP_COLUMNS,
+        f"found {list(table.columns)}",
+    )
+    chosen = v[(v["status"] == "success") & (v["penalty_total_h"] > 0)]
+    rows_ok = table["voyage_index"].tolist() == chosen["voyage_index"].tolist()
+    c.fact(
+        "P21",
+        "penalised_voyages",
+        "voyage_index",
+        "every routed trip with penalty hours, in trip order",
+        rows_ok,
+        f"{len(table)} rows, {len(chosen)} expected",
+    )
+    if not rows_ok:
+        return
+    labels = table["trip_id"]
+    copied = (
+        "trip_id",
+        "departure_time",
+        "vessel_rws_class",
+        "appearance",
+        "is_loaded",
+        "cargo_t",
+        "n_edges",
+        "distance_km",
+        "reported_time_h",
+        "choice_time_h",
+        "penalty_total_h",
+        "reported_total_cost_eur",
+        "choice_total_cost_eur",
+    )
+    number = 22
+    for name in copied:
+        expected = chosen[name]
+        if name == "departure_time":
+            c.same(
+                f"P{number}",
+                "penalised_voyages",
+                name,
+                "repeated from voyages",
+                table[name].fillna("").astype(str),
+                expected.fillna("").astype(str),
+                labels,
+            )
+        elif name in ("trip_id", "vessel_rws_class", "appearance", "is_loaded"):
+            c.same(
+                f"P{number}",
+                "penalised_voyages",
+                name,
+                "repeated from voyages",
+                table[name],
+                expected.to_numpy(),
+                labels,
+            )
+        else:
+            c.close(
+                f"P{number}",
+                "penalised_voyages",
+                name,
+                "repeated from voyages",
+                table[name],
+                expected.to_numpy(),
+                labels,
+            )
+        number += 1
+    paid = made[made["penalty_h"] > 0]
+    hours = paid.pivot_table(
+        index="voyage_index", columns="penalty_type", values="penalty_h", aggfunc="sum"
+    )
+    index = chosen["voyage_index"].to_numpy()
+    for kind in PENALTY_TYPES_FOR_COLUMNS:
+        summed: Any = (
+            hours[kind].reindex(index).fillna(0.0) if kind in hours else np.zeros(len(index))
+        )
+        c.close(
+            f"P{number}",
+            "penalised_voyages",
+            f"penalty_{kind}_h",
+            f"sum of the {kind.replace('_', ' ')} penalty hours over the trip's sections",
+            table[f"penalty_{kind}_h"],
+            np.asarray(summed, dtype=float),
+            labels,
+        )
+        number += 1
+    grouped = paid.groupby("voyage_index")
+    c.same(
+        f"P{number}",
+        "penalised_voyages",
+        "sections_with_penalty_hours",
+        "sections of the trip with at least one penalty hour",
+        table["sections_with_penalty_hours"],
+        grouped["seq"].nunique().reindex(index).fillna(0).astype(np.int64).to_numpy(),
+        labels,
+    )
+    c.close(
+        f"P{number + 1}",
+        "penalised_voyages",
+        "penalty_cost_eur",
+        "choice_total_cost_eur - reported_total_cost_eur: the penalty hours priced",
+        table["penalty_cost_eur"],
+        (chosen["choice_total_cost_eur"] - chosen["reported_total_cost_eur"]).to_numpy(),
+        labels,
+    )
+    texts = {int(cast(Any, k)): _limit_text(rows) for k, rows in grouped}
+    c.same(
+        f"P{number + 2}",
+        "penalised_voyages",
+        "limits_with_penalty",
+        "each limit or preference with penalty hours, in sailing order",
+        table["limits_with_penalty"].fillna(""),
+        [texts.get(int(k), "") for k in index],
+        labels,
+    )
+
+
 def _route_sample(run: _Run, size: int | None, seed: int) -> list[int]:
     routed = run.voyages.index[run.voyages["status"] == "success"].to_numpy()
     if size is None or size >= len(routed):
-        return routed.tolist()
+        return [int(i) for i in routed]
     chosen = np.random.default_rng(seed).choice(routed, size=size, replace=False)
-    return sorted(chosen.tolist())
+    return sorted(int(i) for i in chosen)
 
 
 def audit_assignment_outputs(
@@ -2402,7 +2721,23 @@ def audit_assignment_outputs(
         None if structures is None else Path(structures),
         Path(output_dir),
     )
+    if "simulation" in run.summary:
+        # Simulated lock times replace the fixed passage time and reroutes leave the cheapest
+        # free-flow route, so the rules below do not hold. Nothing is reported as checked.
+        run.checks.fact(
+            "A00",
+            "summary.json",
+            "simulation",
+            "a run without the lock simulation: the audit does not cover simulated runs",
+            False,
+            "this run was made with the lock simulation",
+        )
+        return run.checks.table()
     _check_schema(run)
+    edge_names = set(pq.ParquetFile(run.folder / "voyage_edges.parquet").schema_arrow.names)
+    if not set(EDGE_COLUMNS) <= edge_names or not set(VOYAGE_COLUMNS) <= set(run.voyages):
+        # Output of an older version: a column the rules need is missing. A01 or A02 says which.
+        return run.checks.table()
     try:
         _check_trips(run)
     except ValidationError:
@@ -2414,6 +2749,7 @@ def audit_assignment_outputs(
     _check_trip_results(run, table, found)
     _check_shortest(run, found, sample)
     _check_aggregates(run, found)
+    _check_penalties(run, found)
     return run.checks.table().sort_values("check_id", ignore_index=True)
 
 
@@ -2509,7 +2845,7 @@ def explain_trip(
                 f"{kind} at {structure} ({structure_type})"
                 + ("" if limit is None else f", limit {limit:g} m")
                 + f", {hours:g} h"
-                for kind, structure, structure_type, limit, hours, _ in run.edge_penalties(
+                for kind, structure, structure_type, limit, hours, *_ in run.edge_penalties(
                     int(edge), vessel, loaded
                 )
             )

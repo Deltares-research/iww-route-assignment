@@ -58,3 +58,14 @@ def test_costs_are_complete_and_follow_the_load(example: dict[str, Any]) -> None
     assert trips["fuel_l"].is_monotonic_increasing
     assert trips["fuel_l"]["empty"] < trips["fuel_l"]["full"]
     assert (trips["reported_total_cost_eur"] >= trips["fixed_cost_eur"]).all()
+
+
+def test_lock_queue_example_shows_a_queue_and_reroutes(capsys) -> None:
+    pytest.importorskip("opentnsim")
+    pytest.importorskip("packer2d")
+    runpy.run_path(str(EXAMPLE.with_name("simulate_lock_queues.py")), run_name="__main__")
+    output = capsys.readouterr().out
+    assert "rerouting on" in output
+    # Fuel in l/km makes the 30 km detour via C costly: ten vessels queue, two reroute.
+    assert output.count("A-B-D") == 10 and output.count("A-C-D") == 2
+    assert "Example lock" in output

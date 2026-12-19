@@ -11,7 +11,12 @@ from typing import Any
 import geopandas as gpd
 import pandas as pd
 
-from ..assignment import AssignmentResult, AssignmentSettings, AssignmentTrips
+from ..assignment import (
+    AssignmentResult,
+    AssignmentSettings,
+    AssignmentTrips,
+    penalised_trip_table,
+)
 from ..domain.enums import DuplicateTripRule, IvsFormat
 from ..domain.models import AppearanceRule
 from ._frames import require_columns
@@ -43,6 +48,8 @@ TRIP_ID_COLUMNS = {
 OUTPUT_FILES = {
     "trips": "voyages.parquet",
     "trip_edges": "voyage_edges.parquet",
+    "trip_penalties": "voyage_penalties.parquet",
+    "penalised_trips": "penalised_voyages.csv",
     "intensity": "intensity.geoparquet",
     "gpkg": "assignment.gpkg",
     "rejections": "trip_rejections.csv",
@@ -81,6 +88,7 @@ def read_assignment_trips(
     duplicate_trip_ids: DuplicateTripRule | str = DuplicateTripRule.FAIL,
     settings: AssignmentSettings | None = None,
     segment_map: Mapping[str, AppearanceRule] | None = None,
+    departure_column: str | None = None,
 ) -> AssignmentTrips:
     """Validate IVS rows and attach origin and destination points.
 
@@ -88,6 +96,10 @@ def read_assignment_trips(
     cost case. ``duplicate_trip_ids="exclude"`` removes every row of a repeated trip id;
     no row is chosen over another. Point columns hold WKT in ``settings.points_crs``.
     A missing or unreadable point leaves the trip without that point.
+
+    The departure time is read from ``departure_column``: ``Eerste_Tijdstip`` for the extended
+    format and ``v05_06_begindt_evenement_iso`` for the weekmonitor. The route assignment does
+    not use it, but the lock queue simulation does.
     """
     settings = settings or AssignmentSettings()
     layout = IvsFormat(format)
@@ -103,6 +115,7 @@ def read_assignment_trips(
         cargo_weight_unit=cargo_weight_unit,
         segment_map=ASSIGNMENT_SEGMENT_MAP if segment_map is None else segment_map,
         drop_export_index=drop_export_index,
+        departure_column=departure_column,
     )
     identifiers = _row_identifiers(kept, layout, source_dataset.strip())
     position = pd.Series(range(len(kept)), index=identifiers.to_numpy())
@@ -113,7 +126,9 @@ def read_assignment_trips(
         text = text.where(text.notna() & (text != ""), None).astype(object)
         return gpd.GeoSeries.from_wkt(text.to_numpy(), crs=settings.points_crs, on_invalid="ignore")
 
-    departures: tuple[str, ...] = ()
+    # Always text per trip, so the output shows the source column as written, or nothing
+    # when that column is switched off or absent.
+    departures: tuple[str, ...] = ("",) * len(rows)
     if settings.departure_column and settings.departure_column in kept.columns:
         column = kept[settings.departure_column].iloc[rows].astype("string").fillna("")
         departures = tuple(column.str.strip().tolist())
@@ -140,22 +155,32 @@ def write_assignment_outputs(
     *,
     metadata: Mapping[str, Any] | None = None,
 ) -> dict[str, Path]:
-    """Write trips, rejected rows, trip edges, intensity, penalised edges and a summary.
+    """Write trips, rejected rows, trip edges, penalties, intensity and a summary.
+
+    ``voyage_penalties.parquet`` lists every unmet limit and preference per trip and section.
+    ``penalised_voyages.csv`` has one row per trip with penalty hours, for a spreadsheet.
 
     ``assignment.gpkg`` holds the layers ``intensity`` and ``penalised_edges`` for GIS.
-    ``summary.json`` holds status counts, coverage gaps and ``metadata``.
+    ``summary.json`` holds status counts, coverage gaps and ``metadata``. Every extra table
+    of the result, such as ``lock_passages`` from the lock simulation, is written as
+    ``<name>.parquet``.
     """
     folder = Path(directory)
     folder.mkdir(parents=True, exist_ok=True)
     paths = {name: folder / file for name, file in OUTPUT_FILES.items()}
     result.trips.to_parquet(paths["trips"], index=False)
     result.trip_edges.to_parquet(paths["trip_edges"], index=False)
+    result.trip_penalties.to_parquet(paths["trip_penalties"], index=False)
+    penalised_trip_table(result).to_csv(paths["penalised_trips"], index=False)
     result.intensity.to_parquet(paths["intensity"], index=False)
     trip_rejections_to_frame(result.rejections).to_csv(paths["rejections"], index=False)
     paths["gpkg"].unlink(missing_ok=True)
     for layer, table in (("intensity", result.intensity), ("penalised_edges", result.penalised)):
         if not table.empty:
             table.to_file(paths["gpkg"], layer=layer, driver="GPKG")
+    for name, table in result.tables.items():
+        paths[name] = folder / f"{name}.parquet"
+        table.to_parquet(paths[name], index=False)
     summary = dict(result.summary) | {"metadata": to_record(metadata or {})}
     paths["summary"].write_text(json.dumps(summary, indent=2, default=str), encoding="utf-8")
     if result.intensity.empty:

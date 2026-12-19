@@ -220,6 +220,8 @@ Reports hold file names and SHA-256 checksums. They hold no folder paths.
 | | `penalty_<type>_h`, `penalty_total_h` | step 3 |
 | | `reported_time_h`, `distance_cost_eur`, `time_cost_eur`, `fuel_cost_eur`, `reported_cost_eur`, `choice_cost_eur`, `fuel_l`, `fuel_rate_l_per_km`, `fuel_method`, `fuel_confidence` | step 4 |
 | `intensity.geoparquet` | sums per used section | step 5 |
+| `voyage_penalties.parquet` | every unmet limit and preference per trip and section | step 3 |
+| `penalised_voyages.csv` | one row per trip with penalty hours | steps 3 and 4 |
 | `assignment.gpkg` | layers `intensity` and `penalised_edges` | step 5 |
 | `trip_rejections.csv` | `source_row_id`, `reason`, `detail` | step 1 |
 | `assignment_map.html` | the result as a map | step 6 |

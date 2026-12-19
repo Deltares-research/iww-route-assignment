@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 
 import geopandas as gpd
 import numpy as np
@@ -27,16 +27,61 @@ from .pricing import CostCoverageReport, CostInputs, EdgeTravel
 from .router import (
     EDGE_COLUMNS,
     PENALTY_COLUMNS,
+    TRIP_PENALTY_FIELDS,
     TRIP_RESULT_COLUMNS,
     RoutingContext,
     RoutingOutput,
     route_trips,
 )
 from .settings import AssignmentSettings, NavigabilityPenalties, RoutePreferences
+from .simulation_port import RouteSimulator
 from .snapping import NETWORK_CRS, build_snap_index
 from .trips import TRIP_PENDING, AssignmentTrips, VesselCatalogue, prepare_trips
 
 logger = logging.getLogger(__name__)
+
+TRIP_PENALTY_COLUMNS = (
+    "voyage_index",
+    "trip_id",
+    "seq",
+    "edge_index",
+    "arc_id",
+    "section_code",
+    "name",
+    "penalty_type",
+    "structure_id",
+    "structure_type",
+    "required_m",
+    "limit_m",
+    "penalty_h",
+    "source",
+    "vessel_rws_class",
+    "is_loaded",
+)
+"""Columns of ``AssignmentResult.trip_penalties``: one row per trip, sailed section and unmet
+limit or preference, also when its penalty is 0 hours."""
+
+PENALISED_TRIP_COLUMNS = (
+    "voyage_index",
+    "trip_id",
+    "departure_time",
+    "vessel_rws_class",
+    "appearance",
+    "is_loaded",
+    "cargo_t",
+    "n_edges",
+    "distance_km",
+    "reported_time_h",
+    "choice_time_h",
+    *PENALTY_COLUMNS,
+    "penalty_total_h",
+    "sections_with_penalty_hours",
+    "reported_total_cost_eur",
+    "penalty_cost_eur",
+    "choice_total_cost_eur",
+    "limits_with_penalty",
+)
+"""Columns of :func:`penalised_trip_table`: one row per routed trip with penalty hours."""
 
 PENALISED_KEY_COLUMNS = (
     "edge_index",
@@ -56,7 +101,9 @@ class AssignmentResult:
     ``trips`` has one row per valid trip. ``rejections`` lists source rows that were not
     valid trips, with a reason. ``trip_edges`` has one row per traversed edge of a
     successful trip. ``intensity`` sums traffic per used edge. ``penalised`` lists every
-    edge and limit that added a penalty, with the trips that met it.
+    edge and limit that added a penalty, with the trips that met it. ``trip_penalties`` has
+    one row per trip, sailed section and unmet limit or preference, with the structure and its
+    limit. ``tables`` holds extra tables from a simulator, such as the lock passages.
     """
 
     trips: pd.DataFrame
@@ -66,6 +113,10 @@ class AssignmentResult:
     coverage: CostCoverageReport
     summary: Mapping[str, Any]
     rejections: tuple[TripRejection, ...] = ()
+    trip_penalties: pd.DataFrame = field(
+        default_factory=lambda: pd.DataFrame(columns=list(TRIP_PENALTY_COLUMNS))
+    )
+    tables: Mapping[str, pd.DataFrame] = field(default_factory=dict)
 
 
 def edge_travel(network: AssignmentNetwork) -> EdgeTravel:
@@ -144,12 +195,21 @@ def _trip_edges(
     for name in EDGE_COLUMNS:
         if name not in data:
             data[name] = take(name)[order]
+    # Columns a simulator added, such as lock waiting time, follow the routed columns.
+    for name in list(output.edges):
+        if name not in data:
+            data[name] = take(name)[order]
     for name in ("vessel_rws_class", "cargo_t", "is_loaded"):
         data[name] = info[name].array
     return pd.DataFrame(data, copy=False)
 
 
 def _intensity(trip_edges: pd.DataFrame, edges: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    simulated = {
+        name: (name, "sum")
+        for name in ("lock_waiting_h", "lock_service_h")
+        if name in trip_edges.columns
+    }
     summed = (
         trip_edges.assign(empty=~trip_edges["is_loaded"].astype(bool))
         .groupby("edge_index")
@@ -165,9 +225,32 @@ def _intensity(trip_edges: pd.DataFrame, edges: gpd.GeoDataFrame) -> gpd.GeoData
             reported_cost_eur=("reported_cost_eur", "sum"),
             choice_cost_eur=("choice_cost_eur", "sum"),
             fuel_l=("fuel_l", "sum"),
+            **simulated,
         )
     )
     return edges.merge(summed, left_on="edge_index", right_index=True, how="inner")
+
+
+def _trip_penalties(
+    output: RoutingOutput, trip_table: pd.DataFrame, network: AssignmentNetwork
+) -> pd.DataFrame:
+    """Every unmet limit and preference of the routed trips, by trip and sailing order."""
+    table = pd.DataFrame.from_records(output.trip_penalties, columns=list(TRIP_PENALTY_FIELDS))
+    # Stable sort: the limits on one section keep the order the penalty profile gives them.
+    table = table.sort_values(["voyage_index", "seq"], kind="stable", ignore_index=True)
+    index = table["edge_index"].to_numpy(dtype=np.int64)
+    info = trip_table.set_index("voyage_index")[["trip_id", "vessel_rws_class", "is_loaded"]]
+    info = info.reindex(table["voyage_index"].to_numpy())
+    edges = network.edges
+    table["trip_id"] = info["trip_id"].to_numpy()
+    table["arc_id"] = [edges[i].arc_id for i in index]
+    table["section_code"] = [edges[i].section_code for i in index]
+    table["name"] = [edges[i].name for i in index]
+    table["vessel_rws_class"] = info["vessel_rws_class"].to_numpy()
+    table["is_loaded"] = info["is_loaded"].to_numpy(dtype=bool)
+    for name in ("required_m", "limit_m", "penalty_h"):
+        table[name] = pd.to_numeric(table[name], errors="coerce").astype(float)
+    return table[list(TRIP_PENALTY_COLUMNS)]
 
 
 def _penalised(output: RoutingOutput, edges: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
@@ -186,6 +269,46 @@ def _penalised(output: RoutingOutput, edges: gpd.GeoDataFrame) -> gpd.GeoDataFra
     )
 
 
+def _limit_text(rows: pd.DataFrame) -> str:
+    """The distinct limits of one trip in sailing order, such as ``beam NL001 13.5 m``."""
+    seen: dict[str, None] = {}
+    for kind, structure, limit in zip(
+        rows["penalty_type"], rows["structure_id"], rows["limit_m"], strict=True
+    ):
+        text = f"{kind} {structure}".strip() + ("" if pd.isna(limit) else f" {limit:g} m")
+        seen.setdefault(text, None)
+    return "; ".join(seen)
+
+
+def penalised_trip_table(result: AssignmentResult) -> pd.DataFrame:
+    """One row per routed trip with penalty hours, ordered as the trips.
+
+    Hours per penalty type are summed over the trip's sections. ``penalty_cost_eur`` is the
+    penalty priced at the vessel's hourly rate, the difference between the cost with penalties
+    (``choice_total_cost_eur``) and without (``reported_total_cost_eur``).
+    ``limits_with_penalty`` lists each limit or preference that added hours, in sailing order.
+    """
+    trips = result.trips
+    chosen = trips[(trips["status"] == "success") & (trips["penalty_total_h"] > 0)]
+    table = chosen.set_index("voyage_index")
+    found = result.trip_penalties
+    found = found[found["voyage_index"].isin(table.index) & (found["penalty_h"] > 0)]
+    hours = found.pivot_table(
+        index="voyage_index", columns="penalty_type", values="penalty_h", aggfunc="sum"
+    )
+    for name in PENALTY_COLUMNS:
+        kind = name.removeprefix("penalty_").removesuffix("_h")
+        table[name] = hours[kind].reindex(table.index).fillna(0.0) if kind in hours else 0.0
+    grouped = found.groupby("voyage_index")
+    table["sections_with_penalty_hours"] = (
+        grouped["seq"].nunique().reindex(table.index).fillna(0).astype(np.int64)
+    )
+    table["penalty_cost_eur"] = table["choice_total_cost_eur"] - table["reported_total_cost_eur"]
+    texts = {int(cast(Any, k)): _limit_text(rows) for k, rows in grouped}
+    table["limits_with_penalty"] = [texts.get(int(k), "") for k in table.index]
+    return table.reset_index()[list(PENALISED_TRIP_COLUMNS)]
+
+
 def assign_traffic(
     trips: AssignmentTrips,
     network: AssignmentNetwork,
@@ -196,6 +319,7 @@ def assign_traffic(
     settings: AssignmentSettings | None = None,
     penalties: NavigabilityPenalties | None = None,
     preferences: RoutePreferences | None = None,
+    simulator: RouteSimulator | None = None,
 ) -> AssignmentResult:
     """Route every trip and report its time, fuel and cost from the cost function.
 
@@ -204,6 +328,10 @@ def assign_traffic(
        ``settings.metric``. Penalties from limits and preferences steer the search.
     3. Reprice each chosen route with the exact load. Fixed cost is added once per trip.
     4. Sum traffic, cost and penalties per edge.
+
+    With a ``simulator`` the routes of step 2 are replayed in time, for example with lock
+    queues. The simulator returns the routes that were sailed, repriced with the time spent
+    waiting, and extra tables. Without one, the result is exactly the free-flow assignment.
     """
     settings = settings or AssignmentSettings()
     penalties = penalties or NavigabilityPenalties()
@@ -233,11 +361,16 @@ def assign_traffic(
         preferences,
     )
     output = route_trips(context, pending)
+    extra_tables: Mapping[str, pd.DataFrame] = {}
+    simulation_summary: Mapping[str, Any] = {}
+    if simulator is not None:
+        outcome = simulator.simulate(context, pending, output)
+        output, extra_tables, simulation_summary = outcome.output, outcome.tables, outcome.summary
 
     routed = pd.DataFrame.from_records(output.trips)
     if routed.empty:
         routed = pd.DataFrame(columns=["voyage_index", "status", "detail", "route_metric"])
-    trip_table = table.drop(columns=["routing_key"]).set_index("voyage_index")
+    trip_table = table.drop(columns=["routing_key", "departure_at"]).set_index("voyage_index")
     routed = routed.set_index("voyage_index")
     trip_table.update(routed[["status", "detail"]])
     trip_table = trip_table.join(routed.drop(columns=["status", "detail"]), how="left")
@@ -265,6 +398,8 @@ def assign_traffic(
         "trip_rejections": len(trips.rejections),
         "excluded_duplicate_rows": trips.excluded_duplicate_rows,
     }
+    if simulator is not None:
+        summary["simulation"] = dict(simulation_summary)
     logger.info("Assignment finished: %s", summary["status_counts"])
     return AssignmentResult(
         trip_table,
@@ -274,4 +409,6 @@ def assign_traffic(
         prepared.coverage,
         MappingProxyType(summary),
         trips.rejections,
+        _trip_penalties(output, trip_table, network),
+        MappingProxyType(dict(extra_tables)),
     )

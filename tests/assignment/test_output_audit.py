@@ -14,7 +14,12 @@ import pandas as pd
 import pytest
 
 import iww_route_assignment.io.output_audit as output_audit
-from iww_route_assignment import AssignmentRun, ValidationError, run_assignment
+from iww_route_assignment import (
+    AssignmentRun,
+    NavigabilityPenalties,
+    ValidationError,
+    run_assignment,
+)
 from iww_route_assignment.io import audit_assignment_outputs, audit_failures, explain_trip
 
 from .conftest import WorkflowFiles, workflow_config, workflow_paths
@@ -81,10 +86,10 @@ def _change(file: Path, column: str, row: int, factor: float) -> None:
 @pytest.mark.parametrize(
     ("table", "column", "expected_check"),
     [
-        ("voyage_edges", "fuel_rate_l_per_km", "C26"),
+        ("voyage_edges", "fuel_rate_l_per_km", "C27"),
         ("voyage_edges", "distance_km", "C07"),
-        ("voyage_edges", "time_cost_eur", "C21"),
-        ("voyage_edges", "choice_cost_eur", "C24"),
+        ("voyage_edges", "time_cost_eur", "C22"),
+        ("voyage_edges", "choice_cost_eur", "C25"),
         ("voyages", "fixed_cost_eur", "E10"),
         ("voyages", "reported_total_cost_eur", "E11"),
         ("voyages", "route_weight", "G07"),
@@ -136,8 +141,8 @@ def test_a_changed_input_file_is_seen(run: AssignmentRun, workflow_files: Workfl
         rates.read_text(encoding="utf-8").replace(",10,7,2,10,", ",10,7,2,11,"), "utf-8"
     )
     checks = _audit(workflow_files, run.output_files["trips"].parent).set_index("check_id")
-    assert not checks.loc["C20", "passed"]  # distance_cost_eur
-    assert checks.loc["C19", "passed"]  # reported_time_h does not depend on it
+    assert not checks.loc["C21", "passed"]  # distance_cost_eur
+    assert checks.loc["C20", "passed"]  # reported_time_h does not depend on it
 
 
 def test_audit_needs_the_recorded_settings(
@@ -185,3 +190,38 @@ def test_explain_trip_lists_expected_beside_output(
         explain_trip(
             workflow_files.trips, workflow_files.graph, workflow_files.reference, folder, "none"
         )
+
+
+def test_penalty_tables_are_checked_and_a_changed_penalty_fails(
+    tmp_path: Path, workflow_files: WorkflowFiles
+) -> None:
+    folder = tmp_path / "penalties"
+    config = workflow_config(penalties=NavigabilityPenalties(draught_h=0.1))
+    run_assignment(workflow_paths(workflow_files), config, folder, write_map=False)
+    checks = _audit(workflow_files, folder).set_index("check_id")
+    assert checks["passed"].all(), _failed(checks.reset_index())
+    penalty = checks[checks["table"] == "voyage_penalties"]
+    summary = checks[checks["table"] == "penalised_voyages"]
+    assert penalty.set_index("column").loc["penalty_h", "rows_tested"] == 3
+    assert summary.set_index("column").loc["penalty_cost_eur", "rows_tested"] == 3
+    _change(folder / "voyage_penalties.parquet", "penalty_h", 0, 2.0)
+    changed = _audit(workflow_files, folder)
+    failed = audit_failures(changed)
+    assert set(failed["column"]) == {"penalty_h"}
+    assert TRIP_A in failed["worst_example"].iloc[0]
+
+
+def test_audit_stops_cleanly_on_output_it_cannot_check(
+    run: AssignmentRun, workflow_files: WorkflowFiles
+) -> None:
+    folder = run.output_files["trips"].parent
+    # Output of an older version, without the weir penalty column.
+    edges = pd.read_parquet(folder / "voyage_edges.parquet")
+    edges.drop(columns="penalty_weir_h").to_parquet(folder / "voyage_edges.parquet", index=False)
+    checks = _audit(workflow_files, folder).set_index("check_id")
+    assert not checks.loc["A02", "passed"] and "C07" not in checks.index
+    # A run with the lock simulation is refused as a whole.
+    summary = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
+    (folder / "summary.json").write_text(json.dumps(summary | {"simulation": {}}), "utf-8")
+    refused = _audit(workflow_files, folder)
+    assert refused["check_id"].tolist() == ["A00"] and not refused["passed"].any()

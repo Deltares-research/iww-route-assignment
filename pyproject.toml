@@ -7,7 +7,7 @@ name = "iww-route-assignment"
 version = "0.5.0"
 description = "Auditable inland-waterway route assignment modelling"
 readme = "README.md"
-requires-python = ">=3.13,!=3.14.1"
+requires-python = ">=3.13,!=3.14.1,<4"
 license = { file = "LICENSE" }
 authors = [{ name = "Deltares research and development" }]
 keywords = ["inland-waterways", "routing", "transport", "assignment"]
@@ -30,9 +30,20 @@ dependencies = [
 
 [project.optional-dependencies]
 notebooks = ["jupyter>=1.1.1"]
+# Figures of the validation module. The scores, comparison and map need neither.
+validation = [
+    "contextily>=1.7.1",
+    "matplotlib>=3.9",
+]
+simulation = [
+    "opentnsim>=2.2.2",
+    "packer2d>=1.0.0b2",
+    "simpy>=4.1",
+]
 dev = [
     "build>=1.2",
     "hypothesis>=6.130",
+    "matplotlib>=3.9",
     "mypy>=1.15",
     "pandas-stubs>=2.2",
     "pytest>=8.3",
@@ -77,3 +88,12 @@ mypy_path = "src"
 [[tool.mypy.overrides]]
 module = ["geopandas.*", "networkx.*", "scipy.*", "shapely.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["opentnsim.*", "openclsim.*", "packer2d.*", "simpy.*"]
+ignore_missing_imports = true
+follow_imports = "skip"
+
+[[tool.mypy.overrides]]
+module = ["iww_route_assignment.simulation.*"]
+disallow_subclassing_any = false

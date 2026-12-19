@@ -3,8 +3,10 @@
 The file holds the data as JSON and draws it with Leaflet in the browser. No Python map
 library is needed. Viewing needs an internet connection for Leaflet and the background tiles.
 
-On the map: one line per used section, width by trips, colour by the measure chosen in the
-panel. Layers for penalised sections, locks and the unused network can be switched on and off.
+One measure at a time, chosen from a list: trips, cargo, cost without penalties, and, when the
+run has penalties, cost with penalties and the penalty hours of each limit type that has any.
+Colour and width of a section follow that measure in five classes. Sections without a value
+and the unused network are drawn as thin grey lines.
 Clicking a section shows its figures and every unmet limit. For a small run a trip can be
 picked to see its route, beside the route of a second result when one is given.
 """
@@ -14,7 +16,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -24,20 +26,50 @@ from ..assignment import AssignmentNetwork, AssignmentResult
 from ..domain.enums import TripStatus
 
 MEASURES = (
-    ("trips", "Trips", ""),
-    ("cargo_t", "Cargo", "t"),
-    ("cost_eur", "Reported cost", "EUR"),
-    ("fuel_l", "Fuel", "l"),
-    ("time_h", "Reported time", "h"),
-    ("empty_share", "Share of empty trips", "%"),
-    ("penalty_h", "Penalty hours", "h"),
+    ("trips", "Trips", "trips", "trip_count", 0),
+    ("cargo_t", "Cargo", "t", "cargo_t", 0),
+    ("cost_eur", "Cost without penalties", "EUR", "reported_cost_eur", 0),
 )
-"""Key, label and unit of each measure the map can colour by."""
+"""Key, label, unit, intensity column and rounding of the measures every map offers."""
 
 TEMPLATE_FILE = Path(__file__).with_name("assignment_map_template.html")
 """The page: layout, styles and the Leaflet script. ``__DATA__`` is replaced by the JSON."""
 
-PENALTY_KEYS = ("beam", "length", "draught", "air_draught", "undetermined", "cemt", "sea")
+PENALTY_KEYS = ("beam", "length", "draught", "air_draught", "undetermined", "cemt", "sea", "weir")
+PENALTY_LABELS = {
+    "beam": "Beam penalty",
+    "length": "Length penalty",
+    "draught": "Draught penalty",
+    "air_draught": "Air draught penalty",
+    "undetermined": "Undetermined limit penalty",
+    "cemt": "CEMT class penalty",
+    "sea": "Sea penalty",
+    "weir": "Weir canal penalty",
+}
+"""Map label per penalty type. A type is offered only when the run has penalty hours of it."""
+
+
+def map_measures(result: AssignmentResult) -> list[tuple[str, str, str, str, int]]:
+    """The measures of one map: the three of ``MEASURES``, then, when the run has penalties,
+    the cost with penalties, each penalty type with hours and all penalties together.
+
+    The cost with penalties prices the penalty hours at the vessel's hourly rate. A penalty is
+    summed over the trips on a section, in hours.
+    """
+    intensity = result.intensity
+    penalties = [
+        (f"penalty_{kind}_h", PENALTY_LABELS[kind], "h", f"penalty_{kind}_h", 1)
+        for kind in PENALTY_KEYS
+        if f"penalty_{kind}_h" in intensity and float(intensity[f"penalty_{kind}_h"].sum()) > 0
+    ]
+    if not penalties:
+        return list(MEASURES)
+    return [
+        *MEASURES,
+        ("choice_cost_eur", "Cost with penalties", "EUR", "choice_cost_eur", 0),
+        *penalties,
+        ("penalty_total_h", "All penalties", "h", "penalty_total_h", 1),
+    ]
 
 
 def _line_coordinates(
@@ -61,8 +93,49 @@ def _number(value: Any, digits: int = 2) -> float:
     return round(number, digits) if np.isfinite(number) else 0.0
 
 
+def _penalty_trips(
+    result: AssignmentResult, origin_destination: Mapping[str, str] | None, per_section: int
+) -> dict[int, dict[str, Any]]:
+    """Per section, the trips with penalty hours there: the ``per_section`` largest and the
+    number in all. Each with its vessel class, load, cargo, origin and destination."""
+    found = result.trip_penalties
+    found = found[found["penalty_h"] > 0]
+    if found.empty or per_section < 1:
+        return {}
+    trips = result.trips.set_index("trip_id")
+    route = origin_destination or {}
+    listed: dict[int, dict[str, Any]] = {}
+    for edge, rows in found.groupby("edge_index"):
+        per_trip = rows.groupby("trip_id").agg(
+            hours=("penalty_h", "sum"),
+            kinds=("penalty_type", lambda s: ", ".join(dict.fromkeys(s))),
+        )
+        top = per_trip.sort_values("hours", ascending=False, kind="stable").head(per_section)
+        records = []
+        for trip_id, row in top.iterrows():
+            trip = trips.loc[str(trip_id)]
+            records.append(
+                {
+                    "trip": str(trip_id).rsplit(":", 1)[-1][-8:],
+                    "cls": trip["vessel_rws_class"],
+                    "load": "loaded" if bool(trip["is_loaded"]) else "empty",
+                    "cargo_t": _number(trip["cargo_t"], 0),
+                    "od": route.get(str(trip_id), ""),
+                    "kind": row["kinds"],
+                    "h": _number(row["hours"], 0),
+                }
+            )
+        listed[int(cast(Any, edge))] = {"n": int(len(per_trip)), "rows": records}
+    return listed
+
+
 def _edge_records(
-    result: AssignmentResult, network: AssignmentNetwork, tolerance_deg: float, include_unused: bool
+    result: AssignmentResult,
+    network: AssignmentNetwork,
+    tolerance_deg: float,
+    include_unused: bool,
+    measures: list[tuple[str, str, str, str, int]],
+    penalty_trips: Mapping[int, Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
     used = result.intensity.set_index("edge_index")
     penalised: dict[int, list[dict[str, Any]]] = {}
@@ -90,24 +163,17 @@ def _edge_records(
         }
         if is_used:
             row = used.loc[index]
-            trips = int(row["trip_count"])
             record |= {
                 "name": edge.name or edge.section_code or edge.arc_id,
                 "code": edge.section_code,
                 "cemt": edge.waterway_cemt_class or "",
                 "km": _number(edge.distance_km, 3),
                 "locks": edge.lock_count,
-                "v": {
-                    "trips": trips,
-                    "cargo_t": _number(row["cargo_t"], 0),
-                    "cost_eur": _number(row["reported_cost_eur"], 0),
-                    "fuel_l": _number(row["fuel_l"], 0),
-                    "time_h": _number(row["reported_time_h"], 1),
-                    "empty_share": _number(100 * row["trip_count_empty"] / trips, 1),
-                    "penalty_h": _number(row["penalty_total_h"], 0),
-                },
+                "v": {key: _number(row[column], digits) for key, _, _, column, digits in measures},
                 "p": penalised.get(index, []),
             }
+            if index in penalty_trips:
+                record["t"] = penalty_trips[index]
         records.append(record)
     return records
 
@@ -158,6 +224,7 @@ def _trip_records(
                 "fuel_cost": _number(trip.fuel_cost_eur, 0),
                 "fixed_cost": _number(trip.fixed_cost_eur, 0),
                 "cost": _number(trip.reported_total_cost_eur, 0),
+                "choice_cost": _number(trip.choice_total_cost_eur, 0),
                 "penalty_h": _number(trip.penalty_total_h, 0),
                 "confidence": trip.fuel_lowest_confidence,
             }
@@ -178,19 +245,11 @@ def _trip_records(
 def _summary(result: AssignmentResult) -> dict[str, Any]:
     trips = result.trips
     routed = trips[trips["status"] == TripStatus.SUCCESS.value]
-    confidence = (
-        routed["fuel_lowest_confidence"].isin(["low", "fallback"]).mean() if len(routed) else 0
-    )
     return {
         "trips": int(len(trips)),
         "routed": int(len(routed)),
-        "status": {str(k): int(v) for k, v in trips["status"].value_counts().sort_index().items()},
         "rejected": int(len(result.rejections)),
         "cost_eur": _number(routed["reported_total_cost_eur"].sum(), 0),
-        "fuel_l": _number(routed["fuel_l"].sum(), 0),
-        "km": _number(routed["distance_km"].sum(), 0),
-        "penalised_trips": int((routed["penalised_section_count"] > 0).sum()),
-        "fuel_proxy_share": _number(100 * confidence, 1),
         "metric": str(result.summary["route_metric"]),
     }
 
@@ -205,15 +264,20 @@ def assignment_map_data(
     simplify_tolerance_deg: float = 0.0003,
     include_unused: bool = True,
     trip_labels: Mapping[str, str] | None = None,
+    origin_destination: Mapping[str, str] | None = None,
+    penalty_trips_per_section: int = 25,
 ) -> dict[str, Any]:
     """Return the JSON-ready data behind the map. Useful for tests and other viewers."""
     trips, other_label = _trip_records(result, other, max_trips, trip_labels)
+    measures = map_measures(result)
+    penalty_trips = _penalty_trips(result, origin_destination, penalty_trips_per_section)
     return {
         "title": title,
         "summary": _summary(result),
-        "measures": [{"key": k, "label": label, "unit": unit} for k, label, unit in MEASURES],
-        "penalty_types": list(PENALTY_KEYS),
-        "edges": _edge_records(result, network, simplify_tolerance_deg, include_unused),
+        "measures": [{"key": k, "label": label, "unit": unit} for k, label, unit, _, _ in measures],
+        "edges": _edge_records(
+            result, network, simplify_tolerance_deg, include_unused, measures, penalty_trips
+        ),
         "trips": trips,
         "other_label": other_label,
     }
@@ -230,6 +294,8 @@ def write_assignment_map(
     simplify_tolerance_deg: float = 0.0003,
     include_unused: bool = True,
     trip_labels: Mapping[str, str] | None = None,
+    origin_destination: Mapping[str, str] | None = None,
+    penalty_trips_per_section: int = 25,
 ) -> Path:
     """Write the interactive map to ``path`` and return it.
 
@@ -238,6 +304,9 @@ def write_assignment_map(
     ``simplify_tolerance_deg`` thins the lines to keep the file small. 0 keeps every vertex.
     ``trip_labels`` maps a trip id, full or without its dataset prefix, to a short name shown
     in the trip picker. Labelled trips are listed first, in label order.
+    A click on a section lists the trips with penalty hours there, at most
+    ``penalty_trips_per_section`` of them. ``origin_destination`` maps a trip id to a text
+    such as ``NLRTM to BEANR`` for that table.
     """
     data = assignment_map_data(
         result,
@@ -248,6 +317,8 @@ def write_assignment_map(
         simplify_tolerance_deg=simplify_tolerance_deg,
         include_unused=include_unused,
         trip_labels=trip_labels,
+        origin_destination=origin_destination,
+        penalty_trips_per_section=penalty_trips_per_section,
     )
     payload = json.dumps(data, separators=(",", ":"), ensure_ascii=False).replace("</", "<\\/")
     target = Path(path)

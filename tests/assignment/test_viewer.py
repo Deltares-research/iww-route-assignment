@@ -1,8 +1,8 @@
 """The interactive map: the data behind it and the HTML file.
 
 Four routed trips sail A-B-D by cost: cargo 175 + 0 + 100 + 350 = 625 t, one of four empty.
-Section A-B: cost 250 + 210 + 232.86 + 290 = 982.86 EUR, fuel 60 + 40 + 51.43 + 80 = 231.43 l.
-Trip totals: 1410 + 439 + 999.86 + 2367 = 5215.86 EUR, fuel 123 + 82 + 105.43 + 164 = 474.43 l.
+Section A-B: cost 250 + 210 + 232.86 + 290 = 982.86 EUR.
+Trip totals: 1410 + 439 + 999.86 + 2367 = 5215.86 EUR.
 """
 
 from __future__ import annotations
@@ -12,9 +12,14 @@ from pathlib import Path
 
 import pytest
 
-from iww_route_assignment import AssignmentRun, assign_traffic, run_assignment
+from iww_route_assignment import (
+    AssignmentRun,
+    NavigabilityPenalties,
+    assign_traffic,
+    run_assignment,
+)
 from iww_route_assignment.io import assignment_map_data, write_assignment_map
-from iww_route_assignment.io.viewer import MEASURES, PENALTY_KEYS, TEMPLATE_FILE
+from iww_route_assignment.io.viewer import PENALTY_KEYS, PENALTY_LABELS, TEMPLATE_FILE
 
 from .conftest import (
     WorkflowFiles,
@@ -36,14 +41,49 @@ def by_time(workflow_files: WorkflowFiles) -> AssignmentRun:
     return run_assignment(workflow_paths(workflow_files), workflow_config("travel_time"))
 
 
-def test_map_data_lists_measures_and_penalty_types(by_cost: AssignmentRun) -> None:
+def test_map_offers_trips_cargo_and_cost(by_cost: AssignmentRun) -> None:
     data = assignment_map_data(by_cost.result, by_cost.inputs.network, title="Case")
     assert data["title"] == "Case"
-    assert [m["key"] for m in data["measures"]] == [key for key, _, _ in MEASURES]
-    assert {"key": "fuel_l", "label": "Fuel", "unit": "l"} in data["measures"]
-    assert data["penalty_types"] == list(PENALTY_KEYS)
+    # The lock draught limit is unmet but costs 0 h, so no penalty is offered.
+    assert data["measures"] == [
+        {"key": "trips", "label": "Trips", "unit": "trips"},
+        {"key": "cargo_t", "label": "Cargo", "unit": "t"},
+        {"key": "cost_eur", "label": "Cost without penalties", "unit": "EUR"},
+    ]
     assert data["other_label"] == ""
+    assert set(PENALTY_LABELS) == set(PENALTY_KEYS)
     json.dumps(data)  # everything is JSON-ready
+
+
+def test_map_offers_each_penalty_type_with_hours(workflow_files: WorkflowFiles) -> None:
+    # 0.1 h for the lock sill is too little to change a route: the three loaded trips keep
+    # A-B-D and meet the 2.0 m sill with 2.2 m, so B-D carries 3 x 0.1 = 0.3 h.
+    config = workflow_config(penalties=NavigabilityPenalties(draught_h=0.1))
+    run = run_assignment(workflow_paths(workflow_files), config)
+    data = assignment_map_data(run.result, run.inputs.network)
+    assert [m["key"] for m in data["measures"]] == [
+        "trips",
+        "cargo_t",
+        "cost_eur",
+        "choice_cost_eur",
+        "penalty_draught_h",
+        "penalty_total_h",
+    ]
+    assert data["measures"][3]["label"] == "Cost with penalties"
+    assert data["measures"][4] == {
+        "key": "penalty_draught_h",
+        "label": "Draught penalty",
+        "unit": "h",
+    }
+    assert data["measures"][5]["label"] == "All penalties"
+    edges = {edge["i"]: edge for edge in data["edges"] if edge["u"]}
+    assert edges[2]["v"]["penalty_draught_h"] == 0.3
+    assert edges[2]["v"]["penalty_total_h"] == 0.3
+    assert edges[0]["v"]["penalty_draught_h"] == 0.0
+    # At 30 EUR/h the 0.3 h on B-D add 9 EUR to its cost with penalties, 0.1 h per trip 3 EUR.
+    assert edges[2]["v"]["choice_cost_eur"] - edges[2]["v"]["cost_eur"] == pytest.approx(9, abs=1)
+    trip_a = next(t for t in data["trips"] if t["id"] == "a")
+    assert trip_a["choice_cost"] - trip_a["cost"] == pytest.approx(3, abs=1)
 
 
 def test_map_summary_matches_the_trip_table(by_cost: AssignmentRun) -> None:
@@ -51,13 +91,8 @@ def test_map_summary_matches_the_trip_table(by_cost: AssignmentRun) -> None:
     assert summary == {
         "trips": 6,
         "routed": 4,
-        "status": {"cost_fail": 1, "success": 4, "vessel_fail": 1},
         "rejected": 1,
         "cost_eur": 5216.0,
-        "fuel_l": 474.0,
-        "km": 80.0,
-        "penalised_trips": 3,
-        "fuel_proxy_share": 0.0,
         "metric": "travel_cost_eur",
     }
 
@@ -70,15 +105,7 @@ def test_used_sections_carry_values_and_unmet_limits(by_cost: AssignmentRun) -> 
     first = edges[0]
     assert (first["name"], first["code"], first["cemt"]) == ("NL01", "NL01", "I")
     assert (first["km"], first["locks"]) == (10.0, 0)
-    assert first["v"] == {
-        "trips": 4,
-        "cargo_t": 625.0,
-        "cost_eur": 983.0,
-        "fuel_l": 231.0,
-        "time_h": 4.0,
-        "empty_share": 25.0,
-        "penalty_h": 0.0,
-    }
+    assert first["v"] == {"trips": 4, "cargo_t": 625.0, "cost_eur": 983.0}
     assert first["p"] == []
     # The graph has no line geometry, so the section is drawn between its nodes, as lat, lon.
     assert first["g"] == [[52.0, 5.0], [52.05, 5.1]]
@@ -140,8 +167,8 @@ def test_map_of_a_run_without_routed_trips(cost_inputs, catalogue) -> None:
     )
     data = assignment_map_data(result, network)
     assert data["summary"]["routed"] == 0
-    assert data["summary"]["fuel_proxy_share"] == 0.0
     assert data["summary"]["cost_eur"] == 0.0
+    assert [m["key"] for m in data["measures"]] == ["trips", "cargo_t", "cost_eur"]
     assert [edge["u"] for edge in data["edges"]] == [0, 0, 0, 0]
     assert data["trips"][0]["status"] == "vessel_fail"
 
@@ -198,3 +225,27 @@ def test_trip_labels_name_and_order_the_trip_list(by_cost: AssignmentRun) -> Non
     plain = assignment_map_data(result, by_cost.inputs.network)
     assert all(trip["label"] == "" for trip in plain["trips"])
     assert len(plain["trips"]) == len(data["trips"])
+
+
+def test_sections_list_their_trips_with_penalty_hours(workflow_files: WorkflowFiles) -> None:
+    # 0.1 h for the lock sill: loaded trips a, c and h meet it on B-D.
+    config = workflow_config(penalties=NavigabilityPenalties(draught_h=0.1))
+    run = run_assignment(workflow_paths(workflow_files), config)
+    route = {str(run.result.trips["trip_id"].iloc[0]): "NLAAA to NLDDD"}
+    data = assignment_map_data(
+        run.result, run.inputs.network, origin_destination=route, penalty_trips_per_section=2
+    )
+    edges = {edge["i"]: edge for edge in data["edges"] if edge["u"]}
+    assert "t" not in edges[0]  # no limit on A-B
+    listed = edges[2]["t"]
+    assert listed["n"] == 3 and len(listed["rows"]) == 2
+    first = listed["rows"][0]
+    assert (first["trip"], first["cls"], first["load"], first["cargo_t"]) == (
+        "a",
+        "M1",
+        "loaded",
+        175.0,
+    )
+    assert (first["od"], first["kind"]) == ("NLAAA to NLDDD", "draught")
+    none = assignment_map_data(run.result, run.inputs.network, penalty_trips_per_section=0)
+    assert all("t" not in edge for edge in none["edges"])

@@ -97,7 +97,7 @@ flowchart LR
         A["assign: dimension control, cost, route search"]
     end
     subgraph OUT["Run outputs"]
-        O1["voyages.parquet, voyage_edges.parquet"]
+        O1["voyages.parquet, voyage_edges.parquet, voyage_penalties.parquet, penalised_voyages.csv"]
         O2["intensity.geoparquet, assignment.gpkg"]
         O3["trip_rejections.csv, summary.json, run_metadata.json"]
         O4["assignment_map.html"]
@@ -322,10 +322,11 @@ The audit shares no code with the cost, fuel, navigability and assignment module
 | --- | --- | --- |
 | `A` | column names and order, allowed values, filled and empty columns | the documented lists |
 | `B` | every trip column, the rejected rows, the repeated ids, snapping, the status and its reason | the trip register and the graph |
-| `C` | every sailed-section column: section attributes, the seven penalties, fuel rate with its method and source rows, time and the cost parts | the graph, the structures and the reference tables |
+| `C` | every sailed-section column: section attributes, the eight penalties, fuel rate with its method and source rows, time and the cost parts | the graph, the structures and the reference tables |
 | `E` | every trip result: sums of its sections, fixed cost, totals, `route_weight` | the sections and the cost-rate row |
 | `G` | the route is connected from origin to destination, and no route is cheaper | an independent shortest-path search |
 | `H` | sums per section, the map layers, the run totals | the sailed-section rows |
+| `P` | every unmet limit per trip and section, and the table of penalised trips | the graph, the structures, the vessel tables and the trips |
 
 The result has one row per check: `check_id`, `table`, `column`, `rule`, `rows_tested`, `rows_failed`, `largest_deviation`, `worst_example` and `passed`. Numbers must agree within 1e-9, which allows for the order of additions and nothing else.
 
@@ -341,11 +342,11 @@ A passed audit shows that the outputs follow from the inputs by the documented r
 
 `io.write_assignment_map(result, network, path)` writes one HTML file. `run_assignment` writes it as `assignment_map.html` unless `write_map=False`.
 
-- One line per used section. Width follows the number of trips.
-- The colour follows a chosen measure: trips, cargo, reported cost, fuel, reported time, share of empty trips or penalty hours.
-- Layers: used sections, sections with an unmet limit by type, locks, the unused network. On a run too large for the trip picker, the unmet-limit layer starts switched off, so traffic shows first.
-- A click on a section shows its figures and each unmet limit with its structure.
-- For a run of at most `max_trips` trips, one trip can be picked to see its route. With `other=` a second result, its route is drawn dotted.
+- One measure at a time, chosen from a list: trips, cargo, cost without penalties and, when the run has penalties, cost with penalties, the penalty hours of each limit type that has any, and all penalties together. Penalty hours are summed over the trips on a section. Cost with penalties prices them at the vessel's hourly rate.
+- Colour and width of a section follow the measure in up to five classes with about the same number of sections each. Penalties use a warm colour ramp, the other measures a blue one.
+- Sections without a value, and the unused network, are thin grey lines.
+- A click on a section shows its length, class, locks, every measure and each unmet limit with its structure and the trips that met it. A table that can be hidden lists the trips with penalty hours there: trip, vessel class, loaded or empty, cargo, origin and destination, limit and hours. It holds at most `penalty_trips_per_section` trips and states the total.
+- For a run of at most `max_trips` trips, one trip can be followed: its route is drawn in red and every other section turns grey. With `other=` a second result, such as the run by travel time, that route is drawn dotted where it differs. A key under the trip says which line is which.
 
 The file holds the data. Viewing needs an internet connection for the map library and the background tiles.
 
@@ -365,6 +366,8 @@ The file holds the data. Viewing needs an internet connection for the map librar
 | Check tables | `module_check_tables`, `largest_hand_difference_eur` | `io.checks` |
 | Independent audit | `audit_assignment_outputs`, `audit_failures`, `explain_trip` | `io.output_audit` |
 | One trip | `trace_trip` | `assignment.trace` |
+| Trips with penalties | `penalised_trip_table` | `assignment.runner` |
 | Map | `write_assignment_map`, `assignment_map_data` | `io.viewer` |
+| Validation against observed waypoints, comparison of runs | `compare_period`, `compare_edge_flows`, `write_comparison_map` | `validation`, see [Validation](validation.md) |
 
 [Back to contents](#contents)

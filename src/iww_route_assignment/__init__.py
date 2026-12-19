@@ -13,6 +13,7 @@ from .assignment import (
     RoutePreferences,
     VesselCatalogue,
     assign_traffic,
+    penalised_trip_table,
     trace_trip,
 )
 from .costs import (
@@ -101,6 +102,7 @@ __all__ = [
     "AssignmentPaths",
     "AssignmentRun",
     "run_assignment",
+    "penalised_trip_table",
     "trace_trip",
     "AssignmentNetwork",
     "AssignmentResult",
