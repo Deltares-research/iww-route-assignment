@@ -22,10 +22,12 @@ from iww_route_assignment.validation import (
     compare_period,
     comparison_map_data,
     edge_metrics,
+    period_change,
     reroute_effect,
     summarise,
     symmetric_difference_percent,
     trip_key,
+    trip_summary,
     undirected_key,
     write_comparison_map,
 )
@@ -258,3 +260,35 @@ def test_comparison_map_holds_sections_points_penalties_and_trips(tmp_path: Path
         line.removeprefix("const DATA = ").removesuffix(";").replace("<\\/", "</")
     )
     assert embedded["trips"] == trips
+
+
+def test_period_change_by_hand() -> None:
+    """Section 2 has one observed trip. First it is not assigned (-100 %), then it is (0 %)."""
+    first = compare_period(_waypoints(), _assigned())
+    also_two = pd.concat(
+        [_assigned(), pd.DataFrame({"trip": ["x"], "seq": [3], "edge_index": [2]})]
+    )
+    second = compare_period(_waypoints(), also_two)
+    change = period_change(first, second, minimum=1)
+    assert list(change.index) == [1, 2, 3]
+    assert change.loc[2, "rel_diff_first"] == -1.0
+    assert change.loc[2, "rel_diff_second"] == 0.0
+    assert change["rel_diff_change"].tolist() == [0.0, 1.0, 0.0]
+    assert change.loc[1, ["observed_first", "assigned_second"]].tolist() == [2, 2]
+    # Only section 1 has two observed trips in both periods.
+    assert list(period_change(first, second, minimum=2).index) == [1]
+
+
+def test_trip_summary_by_hand() -> None:
+    """Trip x: three waypoints over two hours, seen on 1 and 2, assigned to 1, 3 and 9."""
+    voyage = {"vessel_rws_class": "M8", "cargo_t": 1000.0, "distance_km": 12.5}
+    summary = trip_summary("x", [1, 3, 9], _waypoints(), voyage)
+    assert summary.name == "x"
+    assert summary["vessel class"] == "M8" and summary["assigned distance (km)"] == 12.5
+    assert summary["lock reroutes"] is None
+    assert summary["assigned sections"] == 3
+    assert summary["waypoints"] == 3
+    assert summary["first to last waypoint (h)"] == 2.0
+    assert summary["observed sections hit"] == 1
+    assert summary["observed sections missed"] == 1
+    assert summary["waypoints outside the network"] == 1

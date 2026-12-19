@@ -366,7 +366,7 @@ Other options added with the lock module:
 | `RoutePreferences.weir_h` | `1000` | Penalty hours on a weir canal, so the lock canal beside it is used. |
 | `read_assignment_trips(departure_column=...)` | by layout | Column with the departure time for the lock simulation. `run_assignment` passes `AssignmentSettings.departure_column`. |
 
-Validation options (`validation.compare_period`, `validation.edge_metrics`, `validation.example_trips`): `start` and `end` of a period by first waypoint, the end not included. `minimum` (`20`) observed trips for a section to count in the within-10 % and within-25 % shares. `per_group` (`5`), `minimum_edges` (`6`) and `seed` (`42`) for the example trips of the comparison map. `per_section` (`25`) trips listed per section in its penalty table.
+Validation options (`validation.compare_period`, `validation.edge_metrics`, `validation.example_trips`): `start` and `end` of a period by first waypoint, the end not included. `minimum` (`20`) observed trips for a section to count in the within-10 % and within-25 % shares. `per_group` (`5`), `minimum_edges` (`6`) and `seed` (`42`) for the example trips of the comparison map. `selected` (none) for `example_trips`: a mapping of a label to trips that replaces the draw. `per_section` (`25`) trips listed per section in its penalty table. `minimum` (`200`) trips per period for a value to be shown by `plot_grouped_f1`.
 
 `AssignmentConfig` options for `io.run_assignment`, with defaults:
 

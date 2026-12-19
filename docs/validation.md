@@ -97,7 +97,7 @@ Against observations, pass `sections=` the counted sections. Between two runs, l
 - A table gives the sections compared, both totals, MAE, WMAE, Pearson r and R2.
 - Counting points are small dots. A click shows the name, the type and the observed trips.
 - A click on a section shows both counts and the difference. A table lists the trips with penalty hours there: trip, vessel class, loaded or empty, cargo, origin and destination, limit and hours. The table can be hidden. It holds at most 25 trips and states the total.
-- A few example trips can be followed: the assigned route with the waypoints on it in green and those off it in red. `example_trips` draws them per group: perfect match, partial match, poor match, and poor match with penalties.
+- A few example trips can be followed: the assigned route with the waypoints on it in green and those off it in red. `example_trips` draws them per group: perfect match, partial match, poor match, and poor match with penalties. With `selected`, a mapping of a label to trips, it takes those trips instead.
 
 Inputs for the extras: `counting_points(waypoints)`, `penalty_rows(run, origin_destination)` and `example_trips(comparison, run, waypoints)`.
 
@@ -161,6 +161,14 @@ Notebooks:
 - A good match of trips per section does not validate costs or times.
 - The observed data set ends in the middle of August 2026.
 
+Further functions for a closer look:
+
+- `period_change(first, second, minimum)` gives, per counted section with enough observed trips in both periods, the relative difference of each period and the change between them. `plot_period_change` draws it.
+- `trip_summary(trip, route, waypoints, voyage)` gives one trip in figures: class, cargo, distance, waypoints, hours between the first and last waypoint, and observed sections hit and missed.
+- `plot_trip` draws one trip against its waypoints. With `planned` it adds the parts of the planned route that were not sailed, and with `locks` (columns `edge_index` and `wait_min`) the locks passed with their waiting time.
+- `plot_reroute_effect(effects)` shows the share of rerouted trips that got better, stayed or got worse, and the change in F1.
+- `plot_grouped_f1(trips, column, title, minimum)` shows the mean trip F1 per value of a column, one bar per period.
+
 [Back to contents](#contents)
 
 ## Where it lives
@@ -168,9 +176,9 @@ Notebooks:
 | Need | Name | Module |
 | --- | --- | --- |
 | Network, run outputs, waypoints | `load_network_edges`, `load_run`, `load_waypoints`, `counting_points` | `validation.data` |
-| Trip scores and section metrics | `compare_period`, `trip_scores`, `edge_metrics`, `summarise`, `bootstrap_difference`, `reroute_effect` | `validation.scores` |
+| Trip scores and section metrics | `compare_period`, `trip_scores`, `edge_metrics`, `summarise`, `bootstrap_difference`, `reroute_effect`, `period_change`, `trip_summary` | `validation.scores` |
 | Two counts per section | `compare_edge_flows`, `symmetric_difference_percent` | `validation.compare` |
 | Map | `write_comparison_map`, `comparison_map_data`, `penalty_rows`, `example_trips` | `validation.maps` |
-| Figures | `plot_scatter_and_histogram`, `plot_largest_differences`, `plot_intensity_maps`, `plot_score_distributions`, `plot_trip` | `validation.plots` |
+| Figures | `plot_scatter_and_histogram`, `plot_largest_differences`, `plot_intensity_maps`, `plot_score_distributions`, `plot_grouped_f1`, `plot_period_change`, `plot_reroute_effect`, `plot_trip` | `validation.plots` |
 
 [Back to contents](#contents)

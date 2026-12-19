@@ -26,7 +26,7 @@ def _pyplot() -> Any:
 def add_basemap(ax: Any, crs: str = "EPSG:3857") -> None:
     """Add a light grey background map when contextily and a connection are available."""
     try:
-        import contextily as cx  # type: ignore[import-not-found,unused-ignore]
+        import contextily as cx  # type: ignore[import-not-found,import-untyped,unused-ignore]
 
         cx.add_basemap(ax, source=cx.providers.Esri.WorldGrayCanvas, crs=crs, attribution_size=6)
     except Exception:  # noqa: BLE001 - no contextily or no connection: the figure works without
@@ -140,9 +140,14 @@ def plot_trip(
     network: gpd.GeoDataFrame,
     title: str,
     planned: list[int] | None = None,
+    locks: pd.DataFrame | None = None,
 ) -> Any:
     """One trip: its assigned route, its waypoints on and off the route, and, when given,
-    the parts of the planned route that were not sailed."""
+    the parts of the planned route that were not sailed and the locks it passed.
+
+    ``locks`` has the columns ``edge_index`` and ``wait_min``, one row per lock passage. Each
+    is drawn in the middle of its section with the waiting time in minutes.
+    """
     plt = _pyplot()
     from matplotlib.lines import Line2D
 
@@ -167,6 +172,22 @@ def plot_trip(
         background.loc[detour].plot(ax=ax, color="tab:purple", lw=3, linestyle="--", zorder=3)
         extent.append(background.loc[detour].geometry)
     sailed.plot(ax=ax, color="tab:blue", lw=2.5, zorder=4)
+    passed = locks if locks is not None else pd.DataFrame(columns=["edge_index", "wait_min"])
+    passed = passed[passed["edge_index"].isin(background.index)]
+    if len(passed):
+        middles = background.geometry.loc[passed["edge_index"]].interpolate(0.5, normalized=True)
+        ax.scatter(
+            middles.x, middles.y, color="gold", marker="D", s=70, edgecolor="black", zorder=6
+        )
+        for point, wait in zip(middles, passed["wait_min"], strict=True):
+            ax.annotate(
+                f"{wait:.0f} min",
+                (point.x, point.y),
+                xytext=(6, -10),
+                textcoords="offset points",
+                fontsize=7,
+                fontweight="bold",
+            )
     for name, colour in STATUS_COLOURS.items():
         part = points[points["status"] == name]
         if len(part):
@@ -186,9 +207,72 @@ def plot_trip(
         handles.append(
             Line2D([], [], color="tab:purple", lw=3, ls="--", label="planned route, not sailed")
         )
+    if len(passed):
+        handles.append(
+            Line2D(
+                [],
+                [],
+                color="gold",
+                marker="D",
+                markeredgecolor="black",
+                lw=0,
+                label="lock passage, waiting time",
+            )
+        )
     ax.legend(handles=handles, loc="best", fontsize=8)
     ax.set_title(title)
     ax.set_axis_off()
+    return fig
+
+
+def plot_period_change(change: pd.DataFrame, first: str, second: str) -> Any:
+    """Relative difference per section in two periods, from ``period_change``.
+
+    A point on the diagonal deviates by the same relative amount in both periods.
+    """
+    plt = _pyplot()
+    fig, ax = plt.subplots(figsize=(7, 6.5))
+    ax.scatter(change["rel_diff_first"], change["rel_diff_second"], s=18, alpha=0.6)
+    ax.plot([-1, 1.5], [-1, 1.5], "k--", lw=1)
+    ax.axhline(0, color="grey", lw=0.5)
+    ax.axvline(0, color="grey", lw=0.5)
+    r = change["rel_diff_first"].corr(change["rel_diff_second"]) if len(change) > 1 else np.nan
+    ax.set(
+        xlim=(-1.05, 1.5),
+        ylim=(-1.05, 1.5),
+        xlabel=f"(assigned - observed) / observed, {first}",
+        ylabel=f"(assigned - observed) / observed, {second}",
+        title=f"Relative difference per section, both periods (n={len(change)}, r={r:.2f})",
+    )
+    return fig
+
+
+def plot_reroute_effect(effects: pd.DataFrame) -> Any:
+    """Rerouted trips per period: the share that got better, stayed or got worse against the
+    observations, and the change in F1 of the trips that changed.
+
+    ``effects`` is the result of ``reroute_effect`` per period, stacked with a ``period``
+    index level.
+    """
+    plt = _pyplot()
+    order = ["better", "no change", "worse"]
+    counts: Any = effects.groupby(["period", "effect"]).size().unstack(fill_value=0)
+    counts = counts.reindex(columns=order, fill_value=0)
+    shares = counts.div(counts.sum(axis=1), axis=0)
+    fig, axes = plt.subplots(1, 2, figsize=(15, 4.5))
+    shares.plot.bar(ax=axes[0], color=["tab:green", "lightgrey", "tab:red"], rot=0)
+    axes[0].set(xlabel="", ylabel="share of rerouted trips", title="Sailed against planned route")
+    changed = effects[effects["effect"] != "no change"]
+    for period, rows in changed.groupby("period"):
+        axes[1].hist(rows["f1_change"], bins=np.linspace(-1, 1, 41), alpha=0.6, label=str(period))
+    axes[1].axvline(0, color="k", lw=1)
+    axes[1].set(
+        xlabel="F1 sailed - F1 planned",
+        ylabel="rerouted trips",
+        title="Change in agreement with the observations, trips that changed",
+    )
+    axes[1].legend()
+    fig.tight_layout()
     return fig
 
 

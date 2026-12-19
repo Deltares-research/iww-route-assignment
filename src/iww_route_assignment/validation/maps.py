@@ -11,7 +11,7 @@ example trips can be followed against their observed waypoints.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -87,13 +87,22 @@ def example_trips(
     minimum_edges: int = 6,
     seed: int = 42,
     origin_destination: Mapping[str, str] | None = None,
+    selected: Mapping[str, Sequence[str]] | None = None,
 ) -> list[dict[str, Any]]:
     """A few trips per group, each with its route and its observed waypoints.
+
+    With ``selected``, a mapping of a label to trips, those trips are taken under those
+    labels and nothing is drawn.
 
     Groups: all observed sections on the route and none extra, at least half on the route,
     less than half, and less than half for a trip with penalty hours. Trips need at least
     ``minimum_edges`` observed sections. The draw is fixed by ``seed``.
     """
+    if selected is not None:
+        scores = comparison.trips
+        picked = [(group, str(t)) for group, trips in selected.items() for t in trips]
+        picked = [(group, t) for group, t in picked if t in scores.index]
+        return _trip_records(picked, scores, run, waypoints, origin_destination or {})
     scores = comparison.trips[comparison.trips["n_observed_edges"] >= minimum_edges]
     voyages = run.voyages.reindex(scores.index)
     penalised = voyages["penalty_total_h"].fillna(0) > 0
@@ -103,12 +112,21 @@ def example_trips(
         "poor match": (scores["recall"] < 0.5) & ~penalised,
         "poor match with penalties": (scores["recall"] < 0.5) & penalised,
     }
-    route = origin_destination or {}
-    picked: list[tuple[str, str]] = []
+    picked = []
     for group in EXAMPLE_GROUPS:
         pool = scores[masks[group]]
         chosen = pool.sample(min(per_group, len(pool)), random_state=seed).index
         picked += [(group, str(trip)) for trip in sorted(chosen)]
+    return _trip_records(picked, scores, run, waypoints, origin_destination or {})
+
+
+def _trip_records(
+    picked: list[tuple[str, str]],
+    scores: pd.DataFrame,
+    run: RunOutputs,
+    waypoints: pd.DataFrame,
+    route: Mapping[str, str],
+) -> list[dict[str, Any]]:
     wanted = [trip for _, trip in picked]
     routes = run.assigned[run.assigned["trip"].isin(wanted)].sort_values(["trip", "seq"])
     by_trip = {str(t): rows["edge_index"].tolist() for t, rows in routes.groupby("trip")}

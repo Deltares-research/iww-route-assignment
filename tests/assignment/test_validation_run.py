@@ -116,6 +116,9 @@ def test_penalty_rows_examples_map_and_figures(case, tmp_path: Path) -> None:
     assert by_id["b"]["group"] == "partial match"
     assert by_id["h"]["group"] == "poor match with penalties"
     assert [w[2] for w in by_id["h"]["w"]] == ["missed", "missed", "outside"]
+    chosen = example_trips(result, run, waypoints, selected={"mine": ["h", "a", "nobody"]})
+    assert [(t["group"], t["id"]) for t in chosen] == [("mine", "h"), ("mine", "a")]
+    assert chosen[1]["e"] == by_id["a"]["e"]
     flows = compare_edge_flows(
         result.edges["observed"],
         result.edges["assigned"],
@@ -140,5 +143,13 @@ def test_penalty_rows_examples_map_and_figures(case, tmp_path: Path) -> None:
         plots.plot_largest_differences("case", result, network, n=2),
         plots.plot_score_distributions({"case": result}),
         plots.plot_trip("b", by_id["b"]["e"], waypoints, network, "b", planned=[1, 3]),
+        plots.plot_trip(
+            "a",
+            by_id["a"]["e"],
+            waypoints,
+            network,
+            "a",
+            locks=pd.DataFrame({"edge_index": [0], "wait_min": [12.0]}),
+        ),
     ]
     assert all(len(figure.axes) >= 1 for figure in figures)

@@ -11,7 +11,7 @@ trip and counted section:
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -219,3 +219,53 @@ def reroute_effect(
 def metrics_table(columns: Mapping[str, Mapping[str, float]]) -> pd.DataFrame:
     """Section metrics of several comparisons side by side, one column each."""
     return pd.DataFrame(columns)
+
+
+def period_change(
+    first: PeriodComparison, second: PeriodComparison, minimum: float = 20.0
+) -> pd.DataFrame:
+    """Does a section deviate by the same relative amount in two periods?
+
+    One row per counted section with at least ``minimum`` observed trips in both periods:
+    the observed and assigned trips and the relative difference of each period, and
+    ``rel_diff_change``, the second relative difference minus the first.
+    """
+    columns = ["observed", "assigned", "rel_diff"]
+    table = (
+        first.edges[columns].add_suffix("_first").join(second.edges[columns].add_suffix("_second"))
+    )
+    enough = (table["observed_first"] >= minimum) & (table["observed_second"] >= minimum)
+    table = table[enough].copy()
+    table["rel_diff_change"] = table["rel_diff_second"] - table["rel_diff_first"]
+    return table
+
+
+def trip_summary(
+    trip: str, route: Sequence[int], waypoints: pd.DataFrame, voyage: Mapping[str, Any]
+) -> pd.Series:
+    """One trip in figures: the assigned route beside what was observed.
+
+    ``route`` is the assigned sections in order, ``voyage`` the trip's row of the run.
+    """
+    seen = waypoints[waypoints["trip"] == trip]
+    located = seen.dropna(subset=["edge_index"])
+    observed = set(located["edge_index"].astype(int))
+    on_route = set(route)
+    hours = (seen["time"].max() - seen["time"].min()).total_seconds() / 3600 if len(seen) else 0.0
+    figures = {
+        "vessel class": voyage.get("vessel_rws_class"),
+        "appearance": voyage.get("appearance"),
+        "cargo (t)": voyage.get("cargo_t"),
+        "departure": voyage.get("departure_time"),
+        "assigned distance (km)": voyage.get("distance_km"),
+        "assigned time (h)": voyage.get("reported_time_h"),
+        "penalty (h)": voyage.get("penalty_total_h"),
+        "lock reroutes": voyage.get("n_reroutes"),
+        "assigned sections": len(on_route),
+        "waypoints": len(seen),
+        "first to last waypoint (h)": hours,
+        "observed sections hit": len(observed & on_route),
+        "observed sections missed": len(observed - on_route),
+        "waypoints outside the network": int(seen["edge_index"].isna().sum()),
+    }
+    return pd.Series(figures, name=trip)

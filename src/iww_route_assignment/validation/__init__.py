@@ -22,9 +22,11 @@ from .scores import (
     compare_period,
     edge_metrics,
     pair_status,
+    period_change,
     reroute_effect,
     summarise,
     trip_scores,
+    trip_summary,
 )
 
 __all__ = [
@@ -43,11 +45,13 @@ __all__ = [
     "load_waypoints",
     "pair_status",
     "penalty_rows",
+    "period_change",
     "reroute_effect",
     "summarise",
     "symmetric_difference_percent",
     "trip_key",
     "trip_scores",
+    "trip_summary",
     "undirected_key",
     "write_comparison_map",
 ]
