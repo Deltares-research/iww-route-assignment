@@ -345,7 +345,7 @@ A passed audit shows that the outputs follow from the inputs by the documented r
 - One measure at a time, chosen from a list: trips, cargo, cost without penalties and, when the run has penalties, cost with penalties, the penalty hours of each limit type that has any, and all penalties together. Penalty hours are summed over the trips on a section. Cost with penalties prices them at the vessel's hourly rate.
 - Colour and width of a section follow the measure in up to five classes with about the same number of sections each. Penalties use a warm colour ramp, the other measures a blue one.
 - Sections without a value, and the unused network, are thin grey lines.
-- A click on a section shows its length, class, locks, every measure and each unmet limit with its structure and the trips that met it.
+- A click on a section shows its length, class, locks, every measure and each unmet limit with its structure and the trips that met it. A table that can be hidden lists the trips with penalty hours there: trip, vessel class, loaded or empty, cargo, origin and destination, limit and hours. It holds at most `penalty_trips_per_section` trips and states the total.
 - For a run of at most `max_trips` trips, one trip can be followed: its route is drawn in red and every other section turns grey. With `other=` a second result, such as the run by travel time, that route is drawn dotted where it differs. A key under the trip says which line is which.
 
 The file holds the data. Viewing needs an internet connection for the map library and the background tiles.
@@ -368,5 +368,6 @@ The file holds the data. Viewing needs an internet connection for the map librar
 | One trip | `trace_trip` | `assignment.trace` |
 | Trips with penalties | `penalised_trip_table` | `assignment.runner` |
 | Map | `write_assignment_map`, `assignment_map_data` | `io.viewer` |
+| Validation against observed waypoints, comparison of runs | `compare_period`, `compare_edge_flows`, `write_comparison_map` | `validation`, see [Validation](validation.md) |
 
 [Back to contents](#contents)

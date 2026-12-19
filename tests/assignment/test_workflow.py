@@ -348,3 +348,56 @@ def test_run_without_any_routed_trip_still_writes_outputs(
     tables = module_check_tables(run, rates)
     assert tables["4_cost"].empty and tables["3_dimension_control"].empty
     assert largest_hand_difference_eur(tables) == 0.0
+
+
+def test_lock_simulation_is_switched_on_by_the_config(
+    tmp_path: Path, workflow_files: WorkflowFiles
+) -> None:
+    pytest.importorskip("opentnsim")
+    pytest.importorskip("packer2d")
+    import geopandas as gpd
+    from shapely import Point, box
+
+    from iww_route_assignment.simulation import LockSimulationSettings
+
+    # The lock of the case, with one chamber of 100 m by 12 m and 30 minutes per crossing.
+    folder = workflow_files.structures
+    gpd.GeoDataFrame(
+        {"id": ["NLLOCK1"], "name": ["Test lock"]}, geometry=[Point(5.15, 52.025)], crs="EPSG:4326"
+    ).to_parquet(folder / "locks.geoparquet")
+    gpd.GeoDataFrame(
+        {
+            "id": ["c1"],
+            "lock_id": ["NLLOCK1"],
+            "dim_gate_width": [12.0],
+            "dim_usable_length": [100.0],
+            "mdraughtcm": [200.0],
+            "otimemin": [30.0],
+        },
+        geometry=[box(5.15, 52.025, 5.151, 52.0251)],
+        crs="EPSG:4326",
+    ).to_parquet(folder / "chambers.geoparquet")
+    paths = workflow_paths(workflow_files)
+
+    plain = run_assignment(paths, workflow_config(), tmp_path / "plain", write_map=False)
+    assert "lock_passages" not in plain.output_files
+    assert "simulated" not in plain.result.trips.columns
+
+    config = workflow_config(lock_simulation=LockSimulationSettings())
+    run = run_assignment(paths, config, tmp_path / "locks", write_map=False)
+    assert {"lock_passages", "planned_edges", "reroutes", "lock_summary"} <= set(run.output_files)
+    trips = run.result.trips.set_index(pd.Index(_ids(run.result.trips)))
+    # Trip a sails A-B-D by cost and passes the lock on B-D: 2 h sailing, 30 minutes in the
+    # chamber, plus the wait for the chamber, which replaces the fixed 0.5 h of the plain run.
+    a = trips.loc["a"]
+    assert bool(a["simulated"]) and a["lock_service_h"] == pytest.approx(0.5)
+    assert a["reported_time_h"] == pytest.approx(2.0 + a["lock_waiting_h"] + 0.5)
+    assert a["lock_waiting_h"] in (0.0, pytest.approx(0.5))
+    record = json.loads(run.output_files["run_metadata"].read_text(encoding="utf-8"))
+    assert record["config"]["lock_simulation"]["reroute_threshold_h"] == 0.5
+    assert record["summary"]["simulation"]["lock_passages"] >= 1
+    assert plain.config.lock_simulation is None
+
+    no_structures = replace(paths, structures=None)
+    with pytest.raises(ValidationError, match="structures"):
+        run_assignment(no_structures, config)

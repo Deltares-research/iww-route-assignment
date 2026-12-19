@@ -27,7 +27,7 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
@@ -39,6 +39,7 @@ from ..assignment import (
     CostInputs,
     NavigabilityPenalties,
     RoutePreferences,
+    RouteSimulator,
     VesselCatalogue,
     assign_traffic,
 )
@@ -51,6 +52,9 @@ from .euris import EurisLimitRules, load_euris_inputs
 from .loaders import load_cost_rates_csv, load_fuel_provider, load_vessel_references_csv
 from .navigability import load_navigability_vessels_csv
 from .provenance import run_metadata, write_json
+
+if TYPE_CHECKING:
+    from ..simulation import LockSimulationSettings
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +108,9 @@ class AssignmentConfig:
     - ``period_start`` and ``period_end``: keep trips that start in this period, by
       ``settings.departure_column``. The end is exclusive.
     - ``sample_size``: route a random sample, for a quick check.
+    - ``lock_simulation``: ``None`` routes without the lock module, with a fixed passage time
+      per lock. A ``simulation.LockSimulationSettings`` replays the routes with lock queues and
+      rerouting. That needs the ``simulation`` extra and a structures folder.
     """
 
     scenario: ScenarioCostParameters
@@ -122,6 +129,7 @@ class AssignmentConfig:
     sample_size: int | None = None
     sample_seed: int = 1
     dataset_label: str | None = None
+    lock_simulation: LockSimulationSettings | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "ivs_format", IvsFormat(self.ivs_format))
@@ -246,6 +254,8 @@ def load_assignment_inputs(paths: AssignmentPaths, config: AssignmentConfig) -> 
         drop_export_index=config.drop_export_index,
         duplicate_trip_ids=config.duplicate_trip_ids,
         settings=config.settings,
+        # One column for the output text, the period filter and the lock simulation.
+        departure_column=config.settings.departure_column,
     )
     euris = load_euris_inputs(_require(paths.graph, "graph"), paths.structures, config.limit_rules)
     return AssignmentInputs(
@@ -259,8 +269,29 @@ def load_assignment_inputs(paths: AssignmentPaths, config: AssignmentConfig) -> 
     )
 
 
-def assign(inputs: AssignmentInputs, config: AssignmentConfig) -> AssignmentResult:
-    """Assign loaded inputs. Reads and writes no files."""
+def lock_simulator(
+    paths: AssignmentPaths, inputs: AssignmentInputs, config: AssignmentConfig
+) -> RouteSimulator | None:
+    """The lock simulator of a run, or ``None`` when ``config.lock_simulation`` is not set."""
+    if config.lock_simulation is None:
+        return None
+    if paths.structures is None:
+        raise ValidationError("The lock simulation needs AssignmentPaths.structures")
+    # Imported here: the simulation package needs OpenTNSim, an optional extra.
+    from ..simulation import LockSimulator
+
+    return LockSimulator.from_directory(paths.structures, inputs.network, config.lock_simulation)
+
+
+def assign(
+    inputs: AssignmentInputs,
+    config: AssignmentConfig,
+    simulator: RouteSimulator | None = None,
+) -> AssignmentResult:
+    """Assign loaded inputs. Reads and writes no files.
+
+    With a ``simulator`` the routes are replayed in time. See :func:`lock_simulator`.
+    """
     return assign_traffic(
         inputs.trips,
         inputs.network,
@@ -270,6 +301,7 @@ def assign(inputs: AssignmentInputs, config: AssignmentConfig) -> AssignmentResu
         settings=config.settings,
         penalties=config.penalties,
         preferences=config.preferences,
+        simulator=simulator,
     )
 
 
@@ -284,10 +316,10 @@ def run_assignment(
 
     With ``output_dir`` the run writes the result tables, ``run_metadata.json`` (settings and
     input checksums) and, unless ``write_map`` is false, the interactive ``assignment_map.html``.
-    Without it nothing is written.
+    Without it nothing is written. ``config.lock_simulation`` switches the lock module on.
     """
     inputs = load_assignment_inputs(paths, config)
-    result = assign(inputs, config)
+    result = assign(inputs, config, lock_simulator(paths, inputs, config))
     files: dict[str, Path] = {}
     if output_dir is not None:
         folder = Path(output_dir)
@@ -306,8 +338,12 @@ def run_assignment(
         if write_map:
             from .viewer import write_assignment_map
 
+            route = {
+                trip.source_row_id: f"{trip.origin_locode} to {trip.destination_locode}"
+                for trip in inputs.trips.trips
+            }
             files["map"] = write_assignment_map(
-                result, inputs.network, folder / "assignment_map.html"
+                result, inputs.network, folder / "assignment_map.html", origin_destination=route
             )
     logger.info("Assignment run finished: %s", result.summary["status_counts"])
     return AssignmentRun(inputs, result, config, files)

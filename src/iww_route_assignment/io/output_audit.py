@@ -2721,7 +2721,23 @@ def audit_assignment_outputs(
         None if structures is None else Path(structures),
         Path(output_dir),
     )
+    if "simulation" in run.summary:
+        # Simulated lock times replace the fixed passage time and reroutes leave the cheapest
+        # free-flow route, so the rules below do not hold. Nothing is reported as checked.
+        run.checks.fact(
+            "A00",
+            "summary.json",
+            "simulation",
+            "a run without the lock simulation: the audit does not cover simulated runs",
+            False,
+            "this run was made with the lock simulation",
+        )
+        return run.checks.table()
     _check_schema(run)
+    edge_names = set(pq.ParquetFile(run.folder / "voyage_edges.parquet").schema_arrow.names)
+    if not set(EDGE_COLUMNS) <= edge_names or not set(VOYAGE_COLUMNS) <= set(run.voyages):
+        # Output of an older version: a column the rules need is missing. A01 or A02 says which.
+        return run.checks.table()
     try:
         _check_trips(run)
     except ValidationError:

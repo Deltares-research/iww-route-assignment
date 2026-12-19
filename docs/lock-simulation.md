@@ -133,7 +133,11 @@ With a simulator, `AssignmentResult.tables` holds four more tables, and `write_a
 | `planned_edges` | edge of the free-flow route of a simulated trip | `trip_id`, `seq`, `arc_id`, `from_node`, `to_node`, `penalty_h`, `sailed` (also on the sailed route) |
 | `reroutes` | reroute | `trip_id`, `time`, `node_id`, `expected_wait_h`, `saving_h`, `old_edges`, `new_edges` |
 
-The trip table gets `simulated`, `n_reroutes`, `lock_waiting_h` and `lock_service_h` (the last two are zero for trips that are not simulated). The edge table and the intensity table get `lock_waiting_h` and `lock_service_h`. `summary.json` gets a `simulation` entry with the trip counts per reason, passages, reroutes, waits, the time span and the lock-data and placement reports. `trips` also has `departure_time`.
+The trip table gets `simulated`, `n_reroutes`, `lock_waiting_h` and `lock_service_h`. A routed trip that is not simulated has `False` and zeros. A trip without a route has empty values.
+
+For a simulated trip, the fixed passage time of a placed lock is taken off every section that carries the lock's section code, and the simulated wait and chamber time are added on the section where the lock stands. `lock_time_h` in the edge table keeps the fixed value of the network, so for a simulated trip `reported_time_h` is not `distance_km / speed_km_per_h + lock_time_h`. `lock_passages` in the trip table counts the locks of the network on the route, while the table `lock_passages` lists the simulated passages.
+
+ The edge table and the intensity table get `lock_waiting_h` and `lock_service_h`. `summary.json` gets a `simulation` entry with the trip counts per reason, passages, reroutes, waits, the time span and the lock-data and placement reports. `trips` also has `departure_time`.
 
 [Back to contents](#contents)
 
@@ -169,7 +173,23 @@ Restrict the run with `window_start` and `window_end` to a week or a month, and 
 poetry run python examples/simulate_lock_queues.py
 ```
 
-In code:
+In one call, from files. `lock_simulation` is the switch: leave it out, or set it to `None`, and the same call runs without the lock module.
+
+```python
+from iww_route_assignment import AssignmentConfig, AssignmentPaths, run_assignment
+from iww_route_assignment.simulation import LockSimulationSettings
+
+config = AssignmentConfig(
+    scenario=scenario,
+    cargo_weight_unit="t",
+    lock_simulation=LockSimulationSettings(reroute_threshold_h=0.5),
+)
+run = run_assignment(paths, config, output_dir)
+```
+
+`paths.structures` must be set, because the lock and chamber files are read from it. The run writes the usual outputs, `run_metadata.json` with the lock settings, and the lock tables. `io.audit_assignment_outputs` does not cover a run with the lock simulation and says so.
+
+Step by step:
 
 ```python
 from iww_route_assignment import assign_traffic

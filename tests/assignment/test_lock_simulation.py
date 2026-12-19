@@ -661,3 +661,29 @@ def test_a_cached_wait_estimate_follows_the_queue(cost_inputs, catalogue) -> Non
     # Both vessels are through and the chamber rests on side A.
     assert chamber.expected_wait_s("A", 38.0, 5.0) == 0.0
     assert chamber.expected_wait_s("B", 38.0, 5.0) == 1800.0
+
+
+def test_a_lock_on_a_section_of_two_edges_is_priced_once(cost_inputs, catalogue) -> None:
+    # A-C and C-D share one section code with one lock, so the network puts the fixed 0.25 h
+    # on both edges: free flow 1.5 h sailing + 2 x 0.25 h = 2.0 h. The lock stands on A-C.
+    # Simulated: 1.5 h sailing + 1 h in the chamber, and no fixed time left on C-D: 2.5 h.
+    lock_edges = {"lock_count": 1, "lock_service_time_h": 0.25, "section_code": "SHARED"}
+    network = make_network(AC=lock_edges, CD=lock_edges)
+    trips = _departing([0])
+    plain = assign_traffic(trips, network, cost_inputs, catalogue, settings=TIME)
+    assert plain.trips.loc[0, "reported_time_h"] == pytest.approx(2.0)
+    lock = _lock()
+    links = {"SHARED": ("L1",)}
+    placements = place_locks(network, {"L1": lock}, links)
+    assert network.edges[placements.placements[0].edge_index].arc_id == "A|C"
+    simulator = LockSimulator({"L1": lock}, placements, LockSimulationSettings())
+    simulator.section_locks = links
+    result = assign_traffic(
+        trips, network, cost_inputs, catalogue, settings=TIME, simulator=simulator
+    )
+    sailed = result.trips.loc[0]
+    assert _route(result, 0) == ["A|C", "C|D"]
+    assert sailed["lock_service_h"] == pytest.approx(1.0)
+    assert sailed["reported_time_h"] == pytest.approx(2.5)
+    edges = result.trip_edges.set_index("arc_id")
+    assert edges.loc["C|D", "reported_time_h"] == pytest.approx(0.75)  # sailing only

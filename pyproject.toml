@@ -18,7 +18,6 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "contextily>=1.7.1",
     "dask[distributed]>=2026.8.0",
     "geopandas>=1.2.0",
     "networkx>=3.7",
@@ -31,6 +30,11 @@ dependencies = [
 
 [project.optional-dependencies]
 notebooks = ["jupyter>=1.1.1"]
+# Figures of the validation module. The scores, comparison and map need neither.
+validation = [
+    "contextily>=1.7.1",
+    "matplotlib>=3.9",
+]
 simulation = [
     "opentnsim>=2.2.2",
     "packer2d>=1.0.0b2",
@@ -39,6 +43,7 @@ simulation = [
 dev = [
     "build>=1.2",
     "hypothesis>=6.130",
+    "matplotlib>=3.9",
     "mypy>=1.15",
     "pandas-stubs>=2.2",
     "pytest>=8.3",

@@ -344,10 +344,35 @@ Other assignment options, with defaults:
 | `route_sample` | `None` | Number of routed trips for the independent shortest-path search. `None` searches every routed trip. Every other check always covers every row. |
 | `seed` | `0` | Seed of that sample. |
 
+`LockSimulationSettings` options, with defaults. See [Lock queue simulation](lock-simulation.md#settings).
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `reroute` | `True` | Vessels may change route for a long queue. `False` keeps the queues without rerouting. |
+| `reroute_threshold_h` | `0.5` | Smallest expected wait ahead, and smallest saving, for a reroute. |
+| `lookahead_h` | `8.0` | Hours of sailing within which a vessel knows the lock queues. `None` for every queue. |
+| `window_start`, `window_end` | `None` | Simulate only trips that depart in this period. The end is not included. |
+| `start_side` | `A` | Side every chamber starts on: `A`, the `from_node` side of its section, or `B`. |
+| `keep_logbook` | `False` | Keeps a log of every chamber move. Uses much memory. |
+| `exhaustive_search` | `False` | Searches the whole network at every reroute check. Same decisions, slower. |
+
+`LockSimulator.from_directory` options: `default_operation_time_min` (`30`), the chamber time when the data has none, and `max_distance_m` (`None`), beyond which a lock is not placed on its section.
+
+Other options added with the lock module:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `EurisLimitRules.weir_canal_pattern` | `stuwkanaal` | Sections whose name matches are weir canals. `None` marks none. |
+| `RoutePreferences.weir_h` | `1000` | Penalty hours on a weir canal, so the lock canal beside it is used. |
+| `read_assignment_trips(departure_column=...)` | by layout | Column with the departure time for the lock simulation. `run_assignment` passes `AssignmentSettings.departure_column`. |
+
+Validation options (`validation.compare_period`, `validation.edge_metrics`, `validation.example_trips`): `start` and `end` of a period by first waypoint, the end not included. `minimum` (`20`) observed trips for a section to count in the within-10 % and within-25 % shares. `per_group` (`5`), `minimum_edges` (`6`) and `seed` (`42`) for the example trips of the comparison map. `per_section` (`25`) trips listed per section in its penalty table.
+
 `AssignmentConfig` options for `io.run_assignment`, with defaults:
 
 | Option | Default | Meaning |
 | --- | --- | --- |
+| `lock_simulation` | `None` | `None` runs without the lock module, with a fixed passage time per lock. A `LockSimulationSettings` replays the routes with lock queues and rerouting. Needs the `simulation` extra. |
 | `scenario` | none, required | Fuel price, interest rate, cargo waiting time and idle fuel factor. |
 | `cargo_weight_unit` | none, required | Unit of the cargo column, `t` or `kg`. |
 | `settings`, `penalties`, `preferences`, `limit_rules` | library defaults | The settings objects described above. |
@@ -371,6 +396,8 @@ Options of the map writer `io.write_assignment_map`:
 | `max_trips` | `300` | Runs with more trips leave out the trip picker, to keep the file small. |
 | `simplify_tolerance_deg` | `0.0003` | Line simplification in degrees. `0` keeps every point. |
 | `include_unused` | `True` | Draws the unused network in grey. |
+| `origin_destination` | `None` | Text per trip id, such as `NLRTM to BEANR`, for the table of trips with penalty hours. `run_assignment` fills it from the trips. |
+| `penalty_trips_per_section` | `25` | Most trips listed per section in that table. `0` leaves the table out. |
 | `trip_labels` | `None` | Short names for trips in the trip picker, keyed by trip id with or without its dataset prefix. Labelled trips are listed first. |
 
 Map measures: `trips`, `cargo_t` and `cost_eur` on every map (`io.viewer.MEASURES`). Then `penalty_<type>_h` for each penalty type with hours in the run, in the order beam, length, draught, air draught, undetermined, CEMT, sea, and `penalty_total_h` when there is at least one. `io.viewer.map_measures(result)` returns the list of one run.

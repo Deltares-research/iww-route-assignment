@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  html, body, #map { height: 100%; margin: 0; }
+  body { font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #1d2a30; }
+  .card { position: absolute; z-index: 1000; background: rgba(255, 255, 255, .97); border-radius: 8px;
+          padding: 14px 16px; box-shadow: 0 1px 5px rgba(0, 0, 0, .2); overflow-y: auto; }
+  #card { top: 12px; left: 12px; width: 330px; max-height: calc(100% - 24px); }
+  #pen { right: 12px; bottom: 28px; width: 520px; max-width: calc(100% - 350px); max-height: 46%; padding: 0; }
+  #pen header { display: flex; justify-content: space-between; align-items: center; gap: 8px;
+                padding: 9px 14px; position: sticky; top: 0; background: #fff; cursor: pointer;
+                border-bottom: 1px solid #e3e8e9; }
+  #pen header b { font-weight: 600; }
+  #pen .body { padding: 4px 14px 10px; }
+  #pen.min .body { display: none; }
+  #pen.min header { border-bottom: 0; }
+  h1 { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
+  h2 { font-size: 13px; font-weight: 600; margin: 0 0 4px; }
+  .muted { color: #5b6a70; }
+  .small { font-size: 12px; }
+  .field { display: block; margin: 12px 0 4px; font-size: 11px; color: #5b6a70;
+           text-transform: uppercase; letter-spacing: .06em; }
+  select { width: 100%; padding: 6px 8px; font: inherit; color: inherit; background: #fff;
+           border: 1px solid #cfd6d8; border-radius: 6px; }
+  #legend { margin-top: 8px; }
+  #legend div, .key { display: flex; align-items: center; gap: 10px; margin: 2px 0;
+                      font-variant-numeric: tabular-nums; }
+  #legend i, .key i { flex: 0 0 28px; height: 4px; border-radius: 2px; }
+  .dot { flex: 0 0 10px !important; width: 10px; height: 10px !important; border-radius: 50% !important; margin: 0 9px; }
+  hr { border: 0; border-top: 1px solid #e3e8e9; margin: 12px 0; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  td, th { padding: 3px 0; border-top: 1px solid #eef1f2; vertical-align: top; text-align: left; }
+  th { font-weight: 600; font-size: 11px; color: #5b6a70; border-top: 0; }
+  #card td + td { padding-left: 8px; text-align: right; }
+  #card td:first-child { color: #5b6a70; }
+  #pen td, #pen th { padding-right: 10px; white-space: nowrap; }
+  #pen td:last-child, #pen th:last-child { text-align: right; padding-right: 0; }
+  label.check { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="card" class="card">
+  <h1 id="title"></h1>
+  <div class="muted small" id="subtitle"></div>
+  <label class="field" for="measure">Show</label>
+  <select id="measure"></select>
+  <div id="legend"></div>
+  <label class="check small"><input type="checkbox" id="showpoints" checked> Counting points</label>
+  <div class="field">Agreement over all sections</div>
+  <table id="metrics"></table>
+  <div id="tripbox" hidden>
+    <label class="field" for="trip">Follow one trip against its waypoints</label>
+    <select id="trip"></select>
+    <div id="tripinfo"></div>
+  </div>
+  <hr>
+  <div id="info" class="muted small">Click a section or a counting point.</div>
+</div>
+<div id="pen" class="card" hidden>
+  <header id="penhead"><b id="pentitle"></b><span class="muted small" id="pentoggle">hide</span></header>
+  <div class="body" id="penbody"></div>
+</div>
+<script>
+const DATA = __DATA__;
+const DIVERGE = ["#2166ac", "#7fb0d6", "#a3a9ac", "#e58a70", "#b2182b"];
+const RAMP = ["#a8ccd5", "#72abbb", "#3f8ca1", "#22687e", "#0d3f55"];
+const GREY = "#ccd2d4";
+const STATUS = { hit: "#2e8b57", missed: "#c0392b", outside: "#8a9499" };
+const num = (x, d = 0) => Number(x).toLocaleString("en-GB", { maximumFractionDigits: d });
+const short = (x) => Number(x).toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 });
+const $ = (id) => document.getElementById(id);
+const A = DATA.a, B = DATA.b;
+
+const map = L.map("map", { preferCanvas: true, zoomControl: false });
+L.control.zoom({ position: "bottomright" }).addTo(map);
+L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+  { attribution: "Tiles &copy; Esri", maxZoom: 16 }).addTo(map);
+
+const geometry = new Map();
+DATA.background.forEach((e) => {
+  L.polyline(e.g, { color: GREY, weight: 1, opacity: 0.7, interactive: false }).addTo(map);
+  if (e.i !== undefined) geometry.set(e.i, e.g);
+});
+const lines = new Map();
+DATA.edges.forEach((e) => {
+  geometry.set(e.i, e.g);
+  const line = L.polyline(e.g, { color: GREY, weight: 1 }).addTo(map);
+  line.bindTooltip(e.name, { sticky: true, direction: "top", opacity: 0.9 });
+  line.on("click", () => showSection(e));
+  lines.set(e.i, line);
+});
+const mark = L.layerGroup().addTo(map);
+const route = L.layerGroup().addTo(map);
+const pointLayer = L.layerGroup().addTo(map);
+DATA.points.forEach((p) => {
+  const dot = L.circleMarker(p.ll, { radius: 2.5, color: p.in ? "#1d2a30" : "#8a9499", weight: 1, fillColor: "#fff", fillOpacity: 1 });
+  dot.bindTooltip(p.name, { direction: "top", opacity: 0.9 });
+  dot.on("click", () => showPoint(p));
+  dot.addTo(pointLayer);
+});
+
+const widthOf = (e) => Math.min(8, 1.2 + 0.75 * Math.log1p(Math.max(e.a, e.b)));
+const scale = (() => {
+  const sizes = DATA.edges.map((e) => Math.abs(e.d)).filter((v) => v > 0).sort((x, y) => x - y);
+  const top = sizes.length ? sizes[Math.floor(0.95 * (sizes.length - 1))] : 1;
+  const nice = (v) => { const m = Math.pow(10, Math.floor(Math.log10(Math.max(v, 1)))); return Math.max(1, Math.round(v / m) * m); };
+  return [nice(top * 0.1), nice(top * 0.5)];
+})();
+const MEASURES = [
+  { key: "p", label: `Difference in %, ${B} against ${A}`, cuts: [-50, -10, 10, 50], unit: " %" },
+  { key: "d", label: `Difference in trips, ${B} minus ${A}`, cuts: [-scale[1], -scale[0], scale[0], scale[1]], unit: "" },
+  { key: "a", label: `Trips, ${A}` },
+  { key: "b", label: `Trips, ${B}` },
+];
+let focus = false;
+
+function quantiles(values) {
+  const sorted = values.filter((v) => v > 0).sort((x, y) => x - y);
+  const bounds = [0.2, 0.4, 0.6, 0.8, 1].map((q) => sorted[Math.ceil(q * sorted.length) - 1]);
+  return [...new Set(bounds.filter((v) => v !== undefined))];
+}
+const step = (k, n) => (n === 1 ? 3 : Math.round(k * 4 / (n - 1)));
+
+function render() {
+  const m = MEASURES.find((x) => x.key === $("measure").value);
+  let html = "";
+  if (m.cuts) {
+    const order = [...DATA.edges].sort((x, y) => Math.abs(x[m.key]) - Math.abs(y[m.key]));
+    order.forEach((e) => {
+      const line = lines.get(e.i);
+      if (focus) { line.setStyle({ color: GREY, weight: 1, opacity: 0.8 }); return; }
+      const none = e.a === 0 && e.b === 0;
+      const k = m.cuts.findIndex((c) => e[m.key] < c);
+      line.setStyle({ color: none ? GREY : DIVERGE[k < 0 ? 4 : k], weight: none ? 1 : widthOf(e), opacity: 0.95 });
+      line.bringToFront();
+    });
+    const c = m.cuts, u = m.unit;
+    const texts = [`${B} lower by more than ${num(-c[0])}${u}`, `lower by ${num(-c[1])} to ${num(-c[0])}${u}`,
+      `within ${num(c[2])}${u}`, `higher by ${num(c[2])} to ${num(c[3])}${u}`, `${B} higher by more than ${num(c[3])}${u}`];
+    html = texts.map((t, k) => `<div><i style="background:${DIVERGE[k]}"></i>${t}</div>`).join("") +
+      `<div><i style="background:${GREY};height:1px"></i>no trips in either</div>` +
+      `<div class="muted small" style="margin-top:4px">Line width follows the larger of the two counts.</div>`;
+  } else {
+    const bounds = quantiles(DATA.edges.map((e) => e[m.key]));
+    const n = bounds.length;
+    [...DATA.edges].sort((x, y) => x[m.key] - y[m.key]).forEach((e) => {
+      const line = lines.get(e.i);
+      const value = e[m.key];
+      if (focus || !(value > 0)) { line.setStyle({ color: GREY, weight: 1, opacity: 0.8 }); return; }
+      const k = bounds.findIndex((b) => value <= b);
+      line.setStyle({ color: RAMP[step(k, n)], weight: Math.min(8, 1.2 + 0.75 * Math.log1p(value)), opacity: 0.95 });
+      line.bringToFront();
+    });
+    html = bounds.map((b, k) => {
+      const low = k === 0 ? null : bounds[k - 1] + 1;
+      const text = low === null ? "up to " + short(b) : low >= b ? short(b) : short(low) + " to " + short(b);
+      return `<div><i style="background:${RAMP[step(k, n)]}"></i>${text} trips</div>`;
+    }).join("") + `<div><i style="background:${GREY};height:1px"></i>none</div>`;
+  }
+  $("legend").innerHTML = focus ? '<div class="muted small">Showing one trip. Choose None to see the sections again.</div>' : html;
+}
+
+function rowsTable(rows) {
+  return "<table>" + rows.map((r) => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join("") + "</table>";
+}
+
+function showSection(e) {
+  mark.clearLayers();
+  L.polyline(e.g, { color: "#1d2a30", weight: lines.get(e.i).options.weight + 5, opacity: 0.25, interactive: false }).addTo(mark);
+  const sign = e.d > 0 ? "+" : "";
+  $("info").innerHTML = `<div class="field" style="margin-top:0">Clicked section</div><h2>${e.name}</h2>` +
+    rowsTable([[A, num(e.a) + " trips"], [B, num(e.b) + " trips"],
+      ["Difference", `${sign}${num(e.d)} trips, ${sign}${num(e.p, 1)} %`],
+      ["Trips with penalty hours here", e.pen ? num(e.pen.n) : "none"]]);
+  $("info").classList.remove("muted", "small");
+  showPenalties(e);
+}
+
+function showPenalties(e) {
+  const box = $("pen");
+  if (!e.pen) { box.hidden = true; return; }
+  box.hidden = false;
+  box.classList.remove("min");
+  $("pentoggle").textContent = "hide";
+  const listed = e.pen.rows.length;
+  $("pentitle").textContent = `Trips with penalty hours on ${e.name}: ${num(e.pen.n)}`;
+  const od = e.pen.rows.some((r) => r.od);
+  $("penbody").innerHTML = "<table><tr><th>Trip</th><th>Class</th><th>Load</th><th>Cargo t</th>" +
+    (od ? "<th>From, to</th>" : "") + "<th>Limit</th><th>Penalty h</th></tr>" +
+    e.pen.rows.map((r) => `<tr><td>${r.trip}</td><td>${r.cls}</td><td>${r.load}</td><td>${num(r.cargo_t)}</td>` +
+      (od ? `<td>${r.od}</td>` : "") + `<td>${r.kind.replaceAll("_", " ")}</td><td>${num(r.h)}</td></tr>`).join("") + "</table>" +
+    (e.pen.n > listed ? `<div class="muted small" style="margin-top:6px">The ${listed} trips with most penalty hours of ${num(e.pen.n)}. All are in penalised_voyages.csv.</div>` : "");
+}
+$("penhead").addEventListener("click", () => {
+  const min = $("pen").classList.toggle("min");
+  $("pentoggle").textContent = min ? "show" : "hide";
+});
+
+function showPoint(p) {
+  mark.clearLayers();
+  L.circleMarker(p.ll, { radius: 9, color: "#1d2a30", weight: 2, fill: false }).addTo(mark);
+  $("info").innerHTML = `<div class="field" style="margin-top:0">Counting point</div><h2>${p.name}</h2>` +
+    rowsTable([["Type", p.type.toLowerCase()], ["Observed trips, whole data set", num(p.trips)],
+      ["Section in the network", p.in ? "yes" : "no, not compared"]]);
+  $("info").classList.remove("muted", "small");
+  $("pen").hidden = true;
+}
+
+function showTrip() {
+  const t = DATA.trips[Number($("trip").value)];
+  route.clearLayers();
+  focus = Boolean(t);
+  render();
+  if (!t) { $("tripinfo").innerHTML = ""; return; }
+  const points = [];
+  t.e.forEach((i) => {
+    const g = geometry.get(i);
+    if (!g) return;
+    L.polyline(g, { color: "#22687e", weight: 4, opacity: 0.95, interactive: false }).addTo(route);
+    points.push(...g);
+  });
+  t.w.forEach((w) => {
+    L.circleMarker([w[0], w[1]], { radius: 6, color: "#fff", weight: 1.5, fillColor: STATUS[w[2]], fillOpacity: 1 })
+      .bindTooltip(`${w[3]}, ${w[4]}`, { direction: "top" }).addTo(route);
+    points.push([w[0], w[1]]);
+  });
+  if (points.length) map.fitBounds(points, { padding: [40, 40], maxZoom: 13 });
+  $("tripinfo").innerHTML = rowsTable([["Ship and cargo", `${t.cls}, ${t.load}, ${num(t.cargo_t)} t`],
+    ...(t.od ? [["From, to", t.od]] : []), ["Route", num(t.km, 1) + " km"],
+    ["Observed sections on the route", `${t.hit} of ${t.hit + t.missed}`],
+    ["Counted sections on the route, not observed", t.extra], ["Penalty", num(t.penalty_h) + " h"]]) +
+    `<div class="small"><div class="key"><i style="background:#22687e"></i>assigned route, ${B}</div>` +
+    `<div class="key"><i class="dot" style="background:${STATUS.hit}"></i>waypoint on the route</div>` +
+    `<div class="key"><i class="dot" style="background:${STATUS.missed}"></i>waypoint not on the route</div>` +
+    `<div class="key"><i class="dot" style="background:${STATUS.outside}"></i>waypoint outside the network</div></div>`;
+}
+
+$("title").textContent = DATA.title;
+$("subtitle").textContent = DATA.note;
+$("measure").innerHTML = MEASURES.map((m) => `<option value="${m.key}">${m.label}</option>`).join("");
+$("measure").addEventListener("change", render);
+$("showpoints").addEventListener("change", (ev) => ev.target.checked ? pointLayer.addTo(map) : map.removeLayer(pointLayer));
+if (!DATA.points.length) $("showpoints").parentElement.hidden = true;
+const M = DATA.metrics;
+$("metrics").innerHTML = [["Sections compared", num(M.sections)], [`Trip passages, ${A}`, num(M.observed)],
+  [`Trip passages, ${B}`, num(M.modelled)], ["MAE, trips per section", num(M.mae, 1)],
+  ["WMAE, weighted by " + A, num(M.wmae, 1)], ["Pearson r", num(M.pearson_r, 3)], ["R2", num(M.r2, 3)]]
+  .map((r) => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join("");
+if (DATA.trips.length) {
+  $("tripbox").hidden = false;
+  let group = "";
+  let html = '<option value="-1">None</option>';
+  DATA.trips.forEach((t, k) => {
+    if (t.group !== group) { html += (group ? "</optgroup>" : "") + `<optgroup label="${t.group}">`; group = t.group; }
+    html += `<option value="${k}">${t.cls} · ${t.load} · ${num(t.km)} km · ${t.hit}/${t.hit + t.missed}</option>`;
+  });
+  $("trip").innerHTML = html + "</optgroup>";
+  $("trip").addEventListener("change", showTrip);
+}
+render();
+const all = DATA.edges.filter((e) => e.a + e.b > 0).flatMap((e) => e.g);
+if (all.length) map.fitBounds(all, { padding: [20, 20] }); else map.setView([52.1, 5.3], 7);
+</script>
+</body>
+</html>

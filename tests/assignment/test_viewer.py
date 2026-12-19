@@ -225,3 +225,27 @@ def test_trip_labels_name_and_order_the_trip_list(by_cost: AssignmentRun) -> Non
     plain = assignment_map_data(result, by_cost.inputs.network)
     assert all(trip["label"] == "" for trip in plain["trips"])
     assert len(plain["trips"]) == len(data["trips"])
+
+
+def test_sections_list_their_trips_with_penalty_hours(workflow_files: WorkflowFiles) -> None:
+    # 0.1 h for the lock sill: loaded trips a, c and h meet it on B-D.
+    config = workflow_config(penalties=NavigabilityPenalties(draught_h=0.1))
+    run = run_assignment(workflow_paths(workflow_files), config)
+    route = {str(run.result.trips["trip_id"].iloc[0]): "NLAAA to NLDDD"}
+    data = assignment_map_data(
+        run.result, run.inputs.network, origin_destination=route, penalty_trips_per_section=2
+    )
+    edges = {edge["i"]: edge for edge in data["edges"] if edge["u"]}
+    assert "t" not in edges[0]  # no limit on A-B
+    listed = edges[2]["t"]
+    assert listed["n"] == 3 and len(listed["rows"]) == 2
+    first = listed["rows"][0]
+    assert (first["trip"], first["cls"], first["load"], first["cargo_t"]) == (
+        "a",
+        "M1",
+        "loaded",
+        175.0,
+    )
+    assert (first["od"], first["kind"]) == ("NLAAA to NLDDD", "draught")
+    none = assignment_map_data(run.result, run.inputs.network, penalty_trips_per_section=0)
+    assert all("t" not in edge for edge in none["edges"])

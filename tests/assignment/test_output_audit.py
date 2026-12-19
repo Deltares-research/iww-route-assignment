@@ -209,3 +209,19 @@ def test_penalty_tables_are_checked_and_a_changed_penalty_fails(
     failed = audit_failures(changed)
     assert set(failed["column"]) == {"penalty_h"}
     assert TRIP_A in failed["worst_example"].iloc[0]
+
+
+def test_audit_stops_cleanly_on_output_it_cannot_check(
+    run: AssignmentRun, workflow_files: WorkflowFiles
+) -> None:
+    folder = run.output_files["trips"].parent
+    # Output of an older version, without the weir penalty column.
+    edges = pd.read_parquet(folder / "voyage_edges.parquet")
+    edges.drop(columns="penalty_weir_h").to_parquet(folder / "voyage_edges.parquet", index=False)
+    checks = _audit(workflow_files, folder).set_index("check_id")
+    assert not checks.loc["A02", "passed"] and "C07" not in checks.index
+    # A run with the lock simulation is refused as a whole.
+    summary = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
+    (folder / "summary.json").write_text(json.dumps(summary | {"simulation": {}}), "utf-8")
+    refused = _audit(workflow_files, folder)
+    assert refused["check_id"].tolist() == ["A00"] and not refused["passed"].any()

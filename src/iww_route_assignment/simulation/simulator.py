@@ -199,6 +199,9 @@ class LockSimulator:
         self.placements = placements
         self.settings = settings or LockSimulationSettings()
         self.data_report: Mapping[str, Any] = {}
+        # Lock ids per section code. The network counts a lock on every edge of its section,
+        # the simulation places it on one. With this the fixed time is taken off all of them.
+        self.section_locks: Mapping[str, tuple[str, ...]] = {}
 
     @classmethod
     def from_directory(
@@ -221,6 +224,7 @@ class LockSimulator:
         )
         simulator = cls(data.complexes, placements, settings)
         simulator.data_report = data.report
+        simulator.section_locks = data.section_locks
         return simulator
 
     def simulate(
@@ -335,11 +339,20 @@ class LockSimulator:
     def _static_passage_h(
         self, network: AssignmentNetwork, edges: list[int]
     ) -> npt.NDArray[np.float64]:
-        """Fixed passage time of the simulated locks on each edge. The simulation replaces it."""
+        """Fixed passage time of the simulated locks on each edge. The simulation replaces it.
+
+        A lock whose section code covers several edges has its fixed time on each of them in
+        the network. The simulation places it on one edge, so the fixed time of a placed lock
+        is taken off every edge of its section, not only the one it stands on.
+        """
+        placed_ids = {placement.lock_id for placement in self.placements.placements}
         result = np.zeros(len(edges))
         for k, edge in enumerate(edges):
-            placed = len(self.placements.by_edge.get(edge, ()))
             info = network.edges[edge]
+            on_section = self.section_locks.get(info.section_code, ())
+            placed = sum(lock_id in placed_ids for lock_id in on_section) or len(
+                self.placements.by_edge.get(edge, ())
+            )
             if placed and info.lock_count:
                 result[k] = (
                     min(placed, info.lock_count) * info.lock_service_time_h / info.lock_count

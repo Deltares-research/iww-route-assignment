@@ -34,6 +34,7 @@ Every document in the repository is listed here. If a page is not in this table,
 | Enumerations | [`docs/enumerations.md`](enumerations.md) | Which values are allowed and what does each value mean. |
 | Examples | [`docs/examples.md`](examples.md) | How do I run the synthetic examples, a small real case and the benchmark. |
 | Verification | [`docs/verification.md`](verification.md) | How is the arithmetic checked against hand calculations. |
+| Validation | [`docs/validation.md`](validation.md) | How are assigned routes compared with observed waypoints, and two runs with each other. |
 | Development | [`docs/development.md`](development.md) | How do I set up, check and build the package. |
 | Schema templates | [`schemas/README.md`](../schemas/README.md) | What is each header-only CSV template for. |
 | Reference-data status | [`data/README.md`](../data/README.md) | Why is the fuel table absent and what replaces it. |
@@ -64,6 +65,7 @@ Every document in the repository is listed here. If a page is not in this table,
 | Check where an assumption is applied | [Scenario parameters](cost-module.md#scenario-parameters) |
 | Verify a number by hand | [Cost module](cost-module.md#formula) |
 | See the verification evidence | [Verification](verification.md) |
+| Compare a run with observed waypoints, or two runs | [Validation](validation.md) |
 | Judge whether a result is trustworthy | [Confidence](enumerations.md#confidence) |
 | Extend the code | [Architecture](architecture.md) and [Development](development.md) |
 

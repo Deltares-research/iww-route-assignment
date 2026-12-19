@@ -31,6 +31,18 @@
   td { padding: 3px 0; border-top: 1px solid #eef1f2; vertical-align: top; }
   td + td { padding-left: 8px; text-align: right; }
   .limit { color: #a33a22; }
+  #pen { position: absolute; z-index: 1000; right: 12px; bottom: 28px; width: 520px;
+         max-width: calc(100% - 340px); max-height: 46%; overflow-y: auto; border-radius: 8px;
+         background: rgba(255, 255, 255, .97); box-shadow: 0 1px 5px rgba(0, 0, 0, .2); }
+  #pen header { display: flex; justify-content: space-between; align-items: center; gap: 8px;
+                padding: 9px 14px; position: sticky; top: 0; background: #fff; cursor: pointer;
+                border-bottom: 1px solid #e3e8e9; font-weight: 600; }
+  #pen header span { font-weight: 400; }
+  #pen .body { padding: 4px 14px 10px; }
+  #pen.min .body { display: none; }
+  #pen th { text-align: left; font-weight: 600; font-size: 11px; color: #5b6a70; padding: 3px 10px 3px 0; }
+  #pen td { color: inherit; padding-right: 10px; text-align: left; white-space: nowrap; }
+  #pen td:last-child, #pen th:last-child { text-align: right; padding-right: 0; }
   .key { display: flex; align-items: center; gap: 10px; margin: 6px 0 0; }
   .key i { flex: 0 0 28px; }
   td:first-child { color: #5b6a70; }
@@ -53,6 +65,10 @@
   <hr>
   <div id="info" class="muted small">Click a section on the map for its figures: totals over all trips that sail it.</div>
 </div>
+<div id="pen" hidden>
+  <header id="penhead"><b id="pentitle"></b><span class="muted small" id="pentoggle">hide</span></header>
+  <div class="body" id="penbody"></div>
+</div>
 <script>
 const DATA = __DATA__;
 const RAMP = ["#a8ccd5", "#72abbb", "#3f8ca1", "#22687e", "#0d3f55"];
@@ -60,7 +76,7 @@ const HEAT = ["#f2c08f", "#eb9a5c", "#dc6a38", "#b93d22", "#84201a"];
 const WIDTH = [1.5, 2.3, 3.2, 4.5, 6.3];
 const GREY = "#ccd2d4";
 const LIMIT = { beam: "Beam", length: "Length", draught: "Draught", air_draught: "Air draught",
-  undetermined: "Undetermined", cemt: "CEMT class", sea: "Sea" };
+  undetermined: "Undetermined", cemt: "CEMT class", sea: "Sea", weir: "Weir canal" };
 const num = (x, d = 0) => Number(x).toLocaleString("en-GB", { maximumFractionDigits: d });
 const short = (x) => Number(x).toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const $ = (id) => document.getElementById(id);
@@ -137,7 +153,27 @@ function showSection(e) {
   }
   $("info").innerHTML = html;
   $("info").classList.remove("muted", "small");
+  showPenaltyTrips(e);
 }
+
+function showPenaltyTrips(e) {
+  const box = $("pen");
+  if (!e.t) { box.hidden = true; return; }
+  box.hidden = false;
+  box.classList.remove("min");
+  $("pentoggle").textContent = "hide";
+  $("pentitle").textContent = `Trips with penalty hours on ${e.name}: ${num(e.t.n)}`;
+  const od = e.t.rows.some((r) => r.od);
+  $("penbody").innerHTML = "<table><tr><th>Trip</th><th>Class</th><th>Load</th><th>Cargo t</th>" +
+    (od ? "<th>From, to</th>" : "") + "<th>Limit</th><th>Penalty h</th></tr>" +
+    e.t.rows.map((r) => `<tr><td>${r.trip}</td><td>${r.cls}</td><td>${r.load}</td><td>${num(r.cargo_t)}</td>` +
+      (od ? `<td>${r.od}</td>` : "") + `<td>${r.kind.replaceAll("_", " ")}</td><td>${num(r.h)}</td></tr>`).join("") + "</table>" +
+    (e.t.n > e.t.rows.length ? `<div class="muted small" style="margin-top:6px">The ${e.t.rows.length} trips with most penalty hours of ${num(e.t.n)}. All are in penalised_voyages.csv.</div>` : "");
+}
+$("penhead").addEventListener("click", () => {
+  const min = $("pen").classList.toggle("min");
+  $("pentoggle").textContent = min ? "show" : "hide";
+});
 
 function drawRoute(indices, colour, dash) {
   const points = [];
