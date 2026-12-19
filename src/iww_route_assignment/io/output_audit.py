@@ -1464,7 +1464,7 @@ def _snap(run: _Run, wkt: pd.Series) -> pd.DataFrame:
         here = np.column_stack([shapely.get_x(geoms), shapely.get_y(geoms)])
         d_u = np.hypot(*(here - xy[u[nearest]]).T)
         d_v = np.hypot(*(here - xy[v[nearest]]).T)
-        rows = np.flatnonzero(valid)
+        rows = out.index[valid]
         out.loc[rows, "node"] = np.where(d_u <= d_v, u[nearest], v[nearest])
         out.loc[rows, "snap_m"] = distance
         out.loc[rows, "node_distance_m"] = np.minimum(d_u, d_v)
@@ -2687,9 +2687,9 @@ def _check_penalties(run: _Run, found: Mapping[str, Any]) -> None:
 def _route_sample(run: _Run, size: int | None, seed: int) -> list[int]:
     routed = run.voyages.index[run.voyages["status"] == "success"].to_numpy()
     if size is None or size >= len(routed):
-        return routed.tolist()
+        return [int(i) for i in routed]
     chosen = np.random.default_rng(seed).choice(routed, size=size, replace=False)
-    return sorted(chosen.tolist())
+    return sorted(int(i) for i in chosen)
 
 
 def audit_assignment_outputs(

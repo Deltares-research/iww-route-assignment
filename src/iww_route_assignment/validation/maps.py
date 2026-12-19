@@ -137,6 +137,7 @@ def _trip_records(
         voyage, score = run.voyages.loc[trip], scores.loc[trip]
         on_route = set(by_trip.get(trip, []))
         points = []
+        row: Any
         for row in points_by_trip.get(trip, pd.DataFrame()).itertuples():
             if not (np.isfinite(row.Latitude) and np.isfinite(row.Longitude)):
                 continue
@@ -218,14 +219,15 @@ def comparison_map_data(
             del record["i"]
     listed = []
     if points is not None:
-        for row in points.itertuples(index=False):
+        point: Any
+        for point in points.itertuples(index=False):
             listed.append(
                 {
-                    "name": str(row.name),
-                    "type": str(row.type),
-                    "ll": [round(row.latitude, 5), round(row.longitude, 5)],
-                    "trips": int(row.trips),
-                    "in": bool(pd.notna(row.edge_index)),
+                    "name": str(point.name),
+                    "type": str(point.type),
+                    "ll": [round(point.latitude, 5), round(point.longitude, 5)],
+                    "trips": int(point.trips),
+                    "in": bool(pd.notna(point.edge_index)),
                 }
             )
     return {
